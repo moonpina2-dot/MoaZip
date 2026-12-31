@@ -76,10 +76,11 @@ wstring suffix(const wstring& path) {
     return s;
 }
 
-wstring utf16(const byte* data, size_t length) {
+wstring utf16(const byte* data, size_t length, bool allowLegacy) {
     auto p = reinterpret_cast<const char*>(data);
     require(length > 0 && length <= 4 * 32767);
     int n = MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, p, (int)length, nullptr, 0);
+    if (allowLegacy) support(n > 0); // Retry mislabeled ZIP names with the managed decoder.
     require(n > 0 && n < 32767);
     wstring result(n, 0);
     require(MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, p, (int)length, result.data(), n) == n);

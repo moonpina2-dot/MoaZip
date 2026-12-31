@@ -9,6 +9,7 @@
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="../src/MoaZip.csproj"/>
+    <Reference Include="System.IO.Compression" />
     <Compile Include="../tests/HostedApp.cs" Link="HostedApp.cs"/>
   </ItemGroup>
 </Project>

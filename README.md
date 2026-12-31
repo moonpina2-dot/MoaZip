@@ -1,11 +1,21 @@
 # 모아집 (MoaZip)
 
-**Windows용 압축 프로그램 한 파일**로 ZIP, 7Z, MOA 압축과 복원, 무결성 검사, 목록 보기, 명령줄 작업을 할 수 있습니다. Windows 10·11 x64와 .NET Framework 4.8 이상에서 실행합니다. 별도 압축 프로그램이나 함께 복사할 DLL은 없습니다.
+**Windows용 압축 프로그램 한 파일**로 ZIP, 7Z, MOA, EGG 압축과 복원, 무결성 검사, 목록 보기, 명령줄 작업을 할 수 있습니다. Windows 10·11 x64와 .NET Framework 4.8 이상에서 실행합니다. 별도 압축 프로그램이나 함께 복사할 DLL은 없습니다.
 
-**[MoaZip.exe 다운로드](https://github.com/moonpina2-dot/MoaZip/releases/latest/download/MoaZip.exe)** · [ZIP 다운로드](https://github.com/moonpina2-dot/MoaZip/releases/download/v1.3.0/MoaZip-1.3.0-win-x64.zip) · [릴리스 정보](https://github.com/moonpina2-dot/MoaZip/releases/tag/v1.3.0)
+**[MoaZip.exe 다운로드](https://github.com/moonpina2-dot/MoaZip/releases/latest/download/MoaZip.exe)** · [ZIP 다운로드](https://github.com/moonpina2-dot/MoaZip/releases/download/v1.4.0/MoaZip-1.4.0-win-x64.zip) · [릴리스 정보](https://github.com/moonpina2-dot/MoaZip/releases/tag/v1.4.0)
 
 1. `MoaZip.exe`를 계속 쓸 위치에 저장하고 실행합니다. ZIP을 받았다면 압축을 풀어 실행 파일 하나만 꺼내세요.
 2. 기존 사용자는 창을 닫고 같은 위치의 실행 파일을 교체합니다. 예전 배포판에 딸려 온 압축 도구와 DLL은 필요하지 않습니다.
+
+## 1.4에서 새로 지원하는 작업
+
+- **분할 ZIP을 열려면** 같은 이름의 `자료.z01`, `자료.z02`, …, `자료.zip`을 모두 한 폴더에 두고 하나를 엽니다. 끝의 `.zip`도 꼭 필요합니다. 여러 조각을 함께 놓아도 한 번만 처리합니다.
+- **분할 EGG를 열려면** `자료.vol1.egg`, `자료.vol2.egg` 등을 함께 두고 어느 볼륨이든 엽니다. 단일 EGG와 ALZ, 구형 분할 ALZ도 읽습니다.
+- **ZIP을 나누어 만들려면** 새로 압축에서 ZIP과 분할 크기를 선택합니다. 기본은 **표준  .z01 + .zip**입니다. **번호  .zip.001**도 선택할 수 있습니다. EGG는 분할 크기를 지정하면 `.vol1.egg`로 시작합니다.
+- **이름이 깨지면** 목록 위의 **파일명 자동**에서 원본 문자 인코딩을 고릅니다. 텍스트 미리 보기의 **자동 감지**에서는 본문 인코딩을 따로 고릅니다. UTF-8을 잘못 해석한 글자가 이미 저장됐다면 **UTF-8 복원**을 시도할 수 있습니다. 원본은 변경되지 않습니다.
+- **한글 암호가 있는 기존 ZIP·EGG·ALZ**는 입력한 암호를 UTF-8과 한국어 CP949로 읽는 경우를 처리합니다. 파일명 인코딩은 별도로 고를 수 있습니다.
+
+[형식별 지원 범위와 실파일 검증 결과](docs/compatibility.md)에서 암호, 분할, 코덱, 문자 인코딩의 차이를 확인할 수 있습니다.
 
 ![모아집 첫 화면](docs/home.png)
 
@@ -20,11 +30,12 @@
 | 빠른 로컬 백업 | **MOA · 초고속** | 512 KiB 단위로 병렬 압축합니다. 같은 블록은 한 번만 기록합니다. |
 | 같은 내용이 반복되는 백업 | **MOA · 최대 압축** | 블록을 최대 8 MiB까지 합치고 반복되는 내용을 찾습니다. |
 | 파일명까지 암호화 | **7Z · 표준 또는 최대 압축** | 암호 설정을 켜면 초고속에서 표준으로 전환합니다. |
-| ZIP으로 공유 | **ZIP · 표준** | ZIP 기본값을 유지합니다. |
+| ZIP으로 공유 | **ZIP · 표준** | 일반 ZIP과 분할 ZIP을 만듭니다. |
+| EGG로 공유 | **EGG · 표준** | UTF-8 파일명을 사용합니다. 압축 효과가 작은 블록은 그대로 저장합니다. |
 
-MOA는 모아집 전용 형식입니다. 1.3은 1.1과 1.2의 MOA를 모두 읽습니다. 1.3에서 일반적인 단일 MOA는 1.1에서도 읽을 수 있는 v1으로 저장합니다. 분할 초고속 MOA와 호환 모드의 초고속 MOA는 v2이므로 받는 쪽에 1.2 이상이 필요합니다. [MOA 파일 구조](docs/moa-format.md)
+MOA는 모아집 전용 형식입니다. 1.4는 1.1~1.3의 MOA를 읽습니다. 1.3부터 일반적인 단일 MOA는 1.1에서도 읽을 수 있는 v1으로 저장합니다. 분할 초고속 MOA와 호환 모드의 초고속 MOA는 v2이므로 받는 쪽에 1.2 이상이 필요합니다. [MOA 파일 구조](docs/moa-format.md)
 
-## 1.3의 성능
+## 앞선 버전의 성능 기록
 
 64 MiB 분량의 로그 파일 8개를 같은 Windows 11 PC에서 처리했습니다. 시간은 명령줄 실행부터 종료까지 예열 후 3회 중앙값이며, 크기 변화는 1.1 기준입니다.
 
@@ -40,14 +51,13 @@ MOA는 모아집 전용 형식입니다. 1.3은 1.1과 1.2의 MOA를 모두 읽�
 
 ## Windows 기본 앱 선택
 
-오른쪽 위 **설정**에서 다음 두 방법을 사용할 수 있습니다.
+오른쪽 위 **설정 → 압축 파일 기본 앱**에서 변경할 형식을 고릅니다.
 
-- **반디집으로 열리는 형식** — 현재 반디집으로 열리는 지원 형식만 자동으로 체크합니다. 제외할 항목을 해제한 뒤 **선택한 N개 변경 안내 시작**을 누르세요. 이미 모아집이거나 다른 앱에 연결된 형식은 선택 대상에 포함되지 않습니다.
-- **다른 확장자 선택** — **전체 형식 등록 및 설정**을 누르세요. 등록한 후에는 **전체 N개 형식 설정**으로 표시됩니다.
+1. **.zip · .z01 · .z02 · .egg · .alz · .7z** 중 하나를 누릅니다. 다른 확장자는 목록에서 고르거나 입력하고 **기본 앱 선택**을 누릅니다. 예를 들어 `.z100`처럼 큰 조각 번호를 입력해 등록할 수도 있습니다.
+2. Windows 선택창에서 **모아집 → 기본값 설정**을 누릅니다. 기본 앱이 지정되지 않은 형식과 이미 다른 프로그램에 연결된 형식 모두 선택할 수 있습니다. 자동으로 선택창이 뜨지 않으면 Windows 설정에서 해당 확장자를 직접 고릅니다.
+3. 여러 형식을 바꾸려면 **반디집으로 열리는 형식**에서 원하는 항목만 남기고 **선택한 N개 변경 안내 시작**을 누릅니다. Windows에서 한 항목을 확정하면 다음 형식으로 이동합니다. **항상 위에 표시**를 켜면 남은 개수를 보며 진행할 수 있습니다.
 
-Windows가 기본 앱을 직접 관리합니다. Windows 설정에서 해당 확장자를 열어 모아집을 선택하고 **기본값 설정**을 누르세요. 모아집은 2초마다 실제 기본 앱을 다시 확인합니다. 지원되는 Windows 설정 화면에서는 다음 확장자의 선택 창을 여는 데 도움을 줍니다. 자동으로 열리지 않으면 표시된 확장자를 직접 누르세요. **항상 위에 표시**를 켜면 변경할 목록과 남은 개수를 보면서 진행할 수 있습니다.
-
-모아집은 현재 사용자에게만 연결 후보로 등록됩니다. 등록만으로 다른 앱의 기본 연결은 바뀌지 않습니다. 폴더를 옮겼다면 **전체 형식 등록 갱신 및 설정**을 누르세요. 삭제할 때는 Windows에서 다른 기본 앱을 고른 뒤 **등록 해제**를 누릅니다. [Microsoft 기본 앱 변경 안내](https://support.microsoft.com/en-us/windows/apps/change-default-apps-in-windows)
+등록은 현재 사용자에게만 적용합니다. 모아집이 Windows에 저장된 기본 앱 선택을 직접 바꾸지 않습니다. 실행 파일을 옮겼거나 구버전에서 업데이트했다면 **등록 갱신 및 전체 설정**으로 갱신하세요. 삭제하려면 Windows에서 다른 기본 앱을 선택한 뒤 모아집 설정에서 **등록 해제**를 누릅니다. [Microsoft 기본 앱 변경 안내](https://support.microsoft.com/en-us/windows/apps/change-default-apps-in-windows)
 
 ![모아집 설정 화면](docs/settings.png)
 
@@ -59,8 +69,8 @@ Windows가 기본 앱을 직접 관리합니다. Windows 설정에서 해당 확
 | 필요한 파일만 풀기 | Ctrl+F로 찾고 항목을 선택한 뒤 Ctrl+Enter를 누릅니다. 선택이 없으면 표시된 전체 결과를 풉니다. |
 | 폴더별로 보기 | 폴더를 더블 클릭해 그 경로를 검색합니다. Esc로 검색을 해제합니다. |
 | 미리 보기 | 이미지 또는 텍스트를 더블 클릭합니다. 텍스트는 1 MiB, 이미지는 16 MiB와 4천만 화소까지 지원합니다. |
-| 압축 만들기 | Ctrl+N을 누르고 파일이나 폴더를 놓습니다. ZIP, 7Z, MOA 중 하나를 고르고 압축 수준과 분할 크기를 선택합니다. |
-| 분할 압축 풀기 | 같은 이름의 조각을 한 폴더에 모으고 `.zip.001`, `.7z.001` 또는 `.moa.001`을 엽니다. |
+| 압축 만들기 | Ctrl+N을 누르고 파일이나 폴더를 놓습니다. ZIP, 7Z, MOA, EGG 중 하나를 고르고 압축 수준과 분할 크기를 선택합니다. |
+| 분할 압축 풀기 | 모든 조각을 한 폴더에 모으고 하나를 엽니다. `.z01`, `.zip.001`, `.7z.001`, `.moa.001`, `.vol1.egg` 등이 가능합니다. |
 | 손상 확인 | 첫 화면의 무결성 검사에서 파일을 여러 개 선택할 수 있습니다. 결과는 작업 기록에 표시됩니다. |
 | 작업 취소 | 진행 화면에서 Esc를 누릅니다. 이미 완료한 일괄 작업 결과는 유지합니다. |
 | 탐색기 연동 | 설정에서 우클릭 메뉴를 켭니다. Windows 11에서는 ‘더 많은 옵션 표시’에 나타날 수 있습니다. 앱을 옮기거나 삭제하기 전에 꺼 주세요. |
@@ -77,9 +87,11 @@ Windows가 기본 앱을 직접 관리합니다. Windows 설정에서 해당 확
 
 ### 지원 범위
 
-AES-256을 사용하려면 ZIP 또는 7Z에서 암호 설정을 켜세요. MOA에는 암호 기능이 없습니다. ZIP 암호에는 인쇄 가능한 ASCII 문자를 사용하며 파일명은 보입니다. 7Z는 한글 암호를 사용할 수 있고 파일명도 암호화합니다. 분할 크기는 1024 단위이며 ZIP 분할은 7-Zip 방식인 `.zip.001`을 사용합니다.
+새 파일에 AES-256 암호를 설정하려면 ZIP 또는 7Z를 선택합니다. ZIP은 인쇄 가능한 ASCII 암호를 사용하고 항목 이름을 표시합니다. 7Z는 한글 암호를 사용할 수 있고 파일명도 암호화합니다. MOA와 EGG는 암호 없이 만듭니다.
 
-MOA·ZIP·7Z·RAR·TAR·GZ·XZ·BZ2·ZST·LZMA·LZIP 등을 읽습니다. Windows에 해당 기능이 있으면 CAB, ISO 9660, AR, DEB, CPIO, XAR, LHA, LZH, RPM도 표시합니다. Windows 버전과 내부 압축 방식에 따라 지원 범위가 달라집니다. 1.1에서 제공하던 WIM, UDF, ARJ, CHM은 이 버전에서 제외했습니다. 기존 압축 파일의 직접 편집, 손상 복구, RAR 생성, ALZ·EGG, 분할 RAR 및 `.z01` 묶음은 지원 대상에서 제외했습니다. 파일 시스템 링크, 윈도우 예약 이름, 상위 폴더 탈출, 중복 경로 및 깊이 512단계를 넘는 항목은 차단합니다. 무결성 검사는 형식에 내장된 검사를 사용하며, 별도 악성코드 검사는 제공하지 않습니다.
+일반·분할 ZIP, ZIPX, 7Z, MOA, EGG, ALZ, RAR, TAR, ARJ, ACE, ARC, LZ4, Brotli, PEA, ZPAQ, WIM, ESD, ISO, UDF, CHM 등을 읽습니다. CAB, AR, DEB, CPIO, XAR, LHA, LZH, RPM은 Windows에서 사용 가능한 코덱에 따라 달라집니다. [세부 지원표와 제한](docs/compatibility.md)을 확인하세요.
+
+기존 압축 파일의 직접 편집, 손상 복구, RAR 생성은 지원하지 않습니다. 파일 시스템 링크, 윈도우 예약 이름, 상위 폴더 탈출, 중복 경로와 512단계를 넘는 경로를 차단합니다. 무결성 검사는 형식에 내장된 검사 정보를 사용합니다.
 
 ### 명령줄
 
@@ -89,12 +101,20 @@ MOA·ZIP·7Z·RAR·TAR·GZ·XZ·BZ2·ZST·LZMA·LZIP 등을 읽습니다. Window
 .\MoaZip.exe a "공유.7z" "D:\사진"
 .\MoaZip.exe a "백업.moa" "D:\자료"
 .\MoaZip.exe a -mx=9 -v100m "보관.moa" "D:\자료"
+.\MoaZip.exe a --z01 -v100m "분할.zip" "D:\자료"
+.\MoaZip.exe a -v100m "보관.egg" "D:\자료"
 .\MoaZip.exe l "공유.7z"
+.\MoaZip.exe t "분할.z02"
+.\MoaZip.exe x "보관.vol2.egg" "-oD:\복원"
+.\MoaZip.exe x --encoding=949 "구형.zip" "-oD:\복원"
+.\MoaZip.exe l --encoding=repair "다시저장.zip"
 .\MoaZip.exe t "보관.moa.001"
 .\MoaZip.exe x "백업.moa" "-oD:\복원"
 ```
 
 `a`는 새 파일을 만들고 `x`는 지정한 위치에 압축 파일 이름으로 새 폴더를 만듭니다. `-mx=0/1/5/9`는 각각 저장만·빠르게·표준·최대 압축입니다. 7Z와 MOA의 초고속은 수준 지정을 생략하거나 `--turbo`를 사용합니다. `-p`는 콘솔에서 암호를 받습니다. 전체 옵션은 `.\MoaZip.exe --help`로 확인하세요. 7-Zip의 모든 명령을 지원하지는 않습니다.
+
+명령줄에서 ZIP에 분할 크기만 주면 기존 방식인 `.zip.001`을 만듭니다. 표준 분할 ZIP은 `--z01`을 추가합니다. 크기 단위는 1024 기준입니다. 파일명을 다시 읽으려면 `l`, `t`, `x`에 `--encoding=949`, `--encoding=932` 또는 `--encoding=repair` 등을 지정하세요.
 
 아래 인수는 앱 창을 열어 작업을 시작합니다. 자동 풀기는 현재 경로에 있는 파일을 덮어쓰지 않습니다.
 
@@ -116,7 +136,7 @@ python3 build.py --test
 처음 빌드할 때 [빌드 스크립트](native/build_native.py)가 LLVM-MinGW와 코덱 소스를 `.build/`에 내려받고 SHA-256을 확인합니다. 빌드와 검증이 끝나면 `dist/MoaZip.exe`와 버전별 ZIP이 생깁니다. `dotnet build src -c Release`는 호환 경로를 테스트할 수 있는 관리 코드 앱까지만 만듭니다.
 
 - [구조와 설계](docs/design.md) · [버전별 성능](benchmarks/1.3.0.md) · [1.2와 7-Zip 비교](benchmarks/7z.md) · [1.0과 반디집 비교](benchmarks/README.md)
-- [압축 엔진 검사](tests/Program.cs) · [WPF 화면 검사](ui-tests/Program.cs) · [독립된 형식 검증](tests/archive_cases.py)
+- [압축 엔진 검사](tests/Program.cs) · [WPF 화면 검사](ui-tests/Program.cs) · [독립된 형식 검증](tests/archive_cases.py) · [분할·문자 인코딩·추가 형식 검증](tests/volume_cases.py)
 - [libdeflate](https://github.com/ebiggers/libdeflate), [Zstandard](https://github.com/facebook/zstd), [XZ Utils의 liblzma](https://tukaani.org/xz/)에서 사용하는 압축·해제 코드는 실행 파일에 정적으로 연결합니다. 7-Zip 실행 파일이나 7z.dll을 호출하지 않습니다.
 - [SharpCompress](https://github.com/adamhathcock/sharpcompress), [SharpZipLib](https://github.com/icsharpcode/SharpZipLib), [ZstdSharp](https://github.com/oleg-st/ZstdSharp)를 비롯한 관리 코드 어셈블리는 각각 필요할 때 EXE 리소스에서 메모리로 읽습니다. 버전은 [패키지 잠금 파일](src/packages.lock.json)에 기록합니다. MOA v2에는 Windows XPRESS Huffman을 사용합니다.
 

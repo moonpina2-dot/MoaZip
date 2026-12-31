@@ -11,7 +11,7 @@ namespace MoaZip.CommandLine;
 internal static class Commands
 {
     private const string Usage = """
-        모아집 1.3.0   MoaZip.exe
+        모아집 1.4.0   MoaZip.exe
 
           MoaZip.exe a [옵션] 결과.7z 파일이나폴더 ...    새 압축 파일 만들기
           MoaZip.exe x 압축파일 [-o폴더] [-p]           새 폴더에 압축 풀기
@@ -20,12 +20,15 @@ internal static class Commands
 
           --turbo     7Z 또는 MOA 기본 고속 모드
           -mx=0       저장만     -mx=1   빠르게     -mx=5   보통     -mx=9   최대
-          -v10m       10 MiB씩 분할하기 (b, k, m, g 단위). 풀 때는 .001 파일을 지정하세요.
+          -v10m       10 MiB씩 분할하기 (b, k, m, g 단위). EGG는 .vol1.egg부터 시작합니다.
+          --z01       -v와 함께 표준 분할 ZIP 만들기 (.z01, .z02, …, .zip)
+          --encoding=932  파일 이름의 문자 코드 지정 (예 949 한국어, 932 일본어)
+          --encoding=repair  UTF-8을 잘못 해석한 뒤 다시 저장한 파일 이름 복원
           -o폴더      압축 풀 위치. 생략하면 현재 폴더에서 시작합니다.
           -p          암호를 대화식으로 입력합니다. 명령줄에는 암호를 적지 마세요.
           --          뒤에 오는 인수를 모두 파일이나 폴더 이름으로 처리합니다.
 
-        ZIP은 기본으로 -mx=5를 사용합니다. 7Z에 암호를 설정하면 기본값이 -mx=5로 바뀝니다.
+        ZIP과 EGG는 기본으로 -mx=5를 사용합니다. 7Z에 암호를 설정하면 기본값이 -mx=5로 바뀝니다.
         기존 파일은 덮어쓰지 않습니다. 작업을 취소하려면 Ctrl+C를 누르세요.
         """;
 
@@ -39,7 +42,7 @@ internal static class Commands
             Console.WriteLine(Usage);
             return 0;
         }
-        if (args[0] == "--version") { Console.WriteLine("MoaZip.exe 1.3.0"); return 0; }
+        if (args[0] == "--version") { Console.WriteLine("MoaZip.exe 1.4.0"); return 0; }
 
         using var stop = new CancellationTokenSource();
         void Cancel(object sender, ConsoleCancelEventArgs e) { e.Cancel = true; stop.Cancel(); }
@@ -80,12 +83,24 @@ internal static class Commands
         string? output = null;
         PackLevel? level = null;
         long volume = 0;
-        bool password = false, literal = false;
+        int codePage = 0;
+        bool password = false, literal = false, zipParts = false;
         for (int i = 1; i < args.Length; i++)
         {
             string arg = args[i];
             if (literal || !arg.StartsWith("-", StringComparison.Ordinal)) { paths.Add(arg); continue; }
             string option = arg.ToLowerInvariant();
+            if (command != "a" && option.StartsWith("--encoding=", StringComparison.Ordinal))
+            {
+                if (codePage == 0 && option == "--encoding=repair")
+                {
+                    codePage = ArchiveText.RepairUtf8;
+                    continue;
+                }
+                if (codePage != 0 || !int.TryParse(option.Substring(11), NumberStyles.None, CultureInfo.InvariantCulture, out codePage)
+                    || !ArchiveText.IsNameCodePage(codePage)) throw new UsageError("파일 이름의 문자 코드를 확인하세요. 예) --encoding=949");
+                continue;
+            }
             if (option == "--") { literal = true; continue; }
             if (option == "-p") { password = true; continue; }
             if (option.StartsWith("-p", StringComparison.Ordinal))
@@ -104,6 +119,7 @@ internal static class Commands
                 volume = VolumeSize(option.Substring(2));
                 continue;
             }
+            if (command == "a" && option == "--z01") { zipParts = true; continue; }
             if (command != "a") throw new UsageError("이 명령에 사용할 수 없는 옵션입니다.");
             if (level != null) throw new UsageError("압축 수준은 한 번만 지정하세요.");
             level = option switch
@@ -122,11 +138,11 @@ internal static class Commands
         {
             if (paths.Count == 0) throw new UsageError("압축할 파일이나 폴더를 추가하세요.");
             string ext = Path.GetExtension(archive).ToLowerInvariant();
-            if (ext is not (".zip" or ".7z" or ".moa")) throw new UsageError("저장할 확장자는 .zip, .7z, .moa 중에서 선택하세요.");
-            if (password && ext == ".moa") throw new UsageError("암호가 필요하면 .7z 또는 .zip을 선택하세요.");
-            level ??= ext == ".zip" || password ? PackLevel.Normal : PackLevel.Turbo;
-            if (level == PackLevel.Turbo && (ext == ".zip" || password))
-                throw new UsageError("ZIP이나 암호 압축에는 --turbo를 사용할 수 없습니다.");
+            if (ext is not (".zip" or ".7z" or ".moa" or ".egg")) throw new UsageError("저장할 확장자는 .zip, .7z, .moa, .egg 중에서 선택하세요.");
+            if (password && ext is ".moa" or ".egg") throw new UsageError("암호가 필요하면 .7z 또는 .zip을 선택하세요.");
+            level ??= ext is ".zip" or ".egg" || password ? PackLevel.Normal : PackLevel.Turbo;
+            if (level == PackLevel.Turbo && (ext is ".zip" or ".egg" || password))
+                throw new UsageError("ZIP, EGG 또는 암호 압축에는 --turbo를 사용할 수 없습니다.");
         }
         else if (paths.Count != 0) throw new UsageError("압축 파일 하나를 지정하세요.");
 
@@ -139,7 +155,7 @@ internal static class Commands
 
         if (command == "l")
         {
-            List(Archives.Open(archive, secret, token), token);
+            List(Archives.Open(archive, secret, token, codePage), token);
             return;
         }
 
@@ -149,13 +165,13 @@ internal static class Commands
             switch (command)
             {
                 case "a":
-                    result = Archives.Pack(paths, archive, level!.Value, secret, progress, token, volume);
+                    result = Archives.Pack(paths, archive, level!.Value, secret, progress, token, volume, zipParts);
                     break;
                 case "x":
-                    result = Archives.Extract(archive, output ?? Environment.CurrentDirectory, null, false, secret, progress, token);
+                    result = Archives.Extract(archive, output ?? Environment.CurrentDirectory, null, false, secret, progress, token, false, codePage);
                     break;
                 default:
-                    Archives.Test(archive, secret, progress, token);
+                    Archives.Test(archive, secret, progress, token, codePage);
                     result = "검사 완료  " + archive;
                     break;
             }

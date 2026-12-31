@@ -64,15 +64,20 @@
        <l:MoaButton x:Name="AddDirectory" Content="폴더 추가" Glyph="{StaticResource Folder}" Click="AddFolder" Margin="8,0,0,0"/>
       </StackPanel>
       <StackPanel Orientation="Horizontal" DockPanel.Dock="Right" x:Name="EditTools">
+       <ComboBox x:Name="ZipVolumeStyle" Width="157" Margin="0,0,8,0" Visibility="Collapsed" SelectedIndex="0" AutomationProperties.Name="ZIP 분할 방식">
+        <ComboBoxItem>표준  .z01 + .zip</ComboBoxItem>
+        <ComboBoxItem>번호  .zip.001</ComboBoxItem>
+       </ComboBox>
        <l:MoaButton x:Name="RemoveButton" Style="{StaticResource Bare}" Content="선택 삭제" Click="Remove"/>
        <l:MoaButton Style="{StaticResource Bare}" Content="목록 비우기" Click="Clear"/>
       </StackPanel>
       <StackPanel Orientation="Horizontal" DockPanel.Dock="Right" x:Name="ViewTools">
+       <ComboBox x:Name="NameEncoding" Width="144" Margin="0,0,4,0" Visibility="Collapsed" ToolTip="파일 이름이 깨지면 원본 인코딩을 선택하세요." AutomationProperties.Name="파일 이름 인코딩" SelectionChanged="NameEncodingChanged"/>
        <l:MoaButton x:Name="Deselect" Style="{StaticResource Bare}" Content="선택 해제" Click="ClearSelection" Margin="4,0"/>
        <l:MoaButton x:Name="PreviewButton" Glyph="{StaticResource View}" Content="미리 보기" Click="Preview" ToolTip="이미지 또는 텍스트 파일 한 개 선택"/>
       </StackPanel>
-      <Grid x:Name="FindBox" MaxWidth="390" HorizontalAlignment="Left">
-       <TextBox x:Name="Query" Width="336" Padding="32,0,30,0" TextChanged="SearchChanged" AutomationProperties.Name="파일 이름 또는 경로 검색"/>
+      <Grid x:Name="FindBox" Width="336" HorizontalAlignment="Left">
+       <TextBox x:Name="Query" MinWidth="215" MaxWidth="336" Padding="32,0,30,0" TextChanged="SearchChanged" AutomationProperties.Name="파일 이름 또는 경로 검색"/>
        <Path IsHitTestVisible="False" Margin="10,0" HorizontalAlignment="Left" Data="{StaticResource Search}" Stroke="{StaticResource Dull}" StrokeThickness="1.5" Width="15" Height="15" Stretch="Uniform"/>
        <TextBlock x:Name="Watermark" Text="파일 이름 또는 경로 검색    Ctrl+F" Style="{StaticResource Note}" Margin="33,0" IsHitTestVisible="False"/>
        <l:MoaButton x:Name="ClearSearch" HorizontalAlignment="Right" Content="&#xE8BB;" Style="{StaticResource Bare}" FontSize="10" FontFamily="Segoe MDL2 Assets" Click="ResetSearch" Visibility="Collapsed" AutomationProperties.Name="검색 지우기"/>
@@ -108,11 +113,11 @@
       </StackPanel>
       <StackPanel x:Name="PackOptions" Orientation="Horizontal">
        <TextBlock Text="형식" Style="{StaticResource Note}" Margin="0,0,8,0"/>
-       <ComboBox x:Name="Format" Width="76" SelectionChanged="FormatChanged" AutomationProperties.Name="파일 형식"><ComboBoxItem>ZIP</ComboBoxItem><ComboBoxItem>7Z</ComboBoxItem><ComboBoxItem x:Name="MoaOption" ToolTip="모아집 전용 · 암호 설정 불가">MOA</ComboBoxItem></ComboBox>
+       <ComboBox x:Name="Format" Width="76" SelectionChanged="FormatChanged" AutomationProperties.Name="파일 형식"><ComboBoxItem>ZIP</ComboBoxItem><ComboBoxItem>7Z</ComboBoxItem><ComboBoxItem x:Name="MoaOption" ToolTip="모아집 전용 · 암호 설정 불가">MOA</ComboBoxItem><ComboBoxItem x:Name="EggOption" ToolTip="EGG · 암호 설정 불가">EGG</ComboBoxItem></ComboBox>
        <TextBlock Text="수준" Style="{StaticResource Note}" Margin="16,0,8,0"/>
        <ComboBox x:Name="Level" Width="108" SelectionChanged="SelectionChanged" AutomationProperties.Name="압축 수준"><ComboBoxItem>저장만</ComboBoxItem><ComboBoxItem>빠르게</ComboBoxItem><ComboBoxItem>표준</ComboBoxItem><ComboBoxItem>최대 압축</ComboBoxItem><ComboBoxItem x:Name="TurboOption">초고속</ComboBoxItem></ComboBox>
        <TextBlock Text="분할" Style="{StaticResource Note}" Margin="16,0,8,0"/>
-       <ComboBox x:Name="Volumes" Width="105" SelectedIndex="0" AutomationProperties.Name="분할 크기" ToolTip="지정한 크기마다 .001, .002 순서로 나눕니다.">
+       <ComboBox x:Name="Volumes" Width="105" SelectedIndex="0" SelectionChanged="SelectionChanged" AutomationProperties.Name="분할 크기" ToolTip="ZIP은 .z01 또는 .zip.001, EGG는 .vol1.egg, 7Z와 MOA는 .001부터 나눕니다.">
         <ComboBoxItem Tag="0">안 함</ComboBoxItem><ComboBoxItem Tag="10">10 MB</ComboBoxItem>
         <ComboBoxItem Tag="25">25 MB</ComboBoxItem><ComboBoxItem Tag="100">100 MB</ComboBoxItem>
         <ComboBoxItem Tag="500">500 MB</ComboBoxItem><ComboBoxItem Tag="1024">1 GB</ComboBoxItem>
@@ -194,7 +199,7 @@
        <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center">
         <ContentControl Width="274" Height="150" x:Name="Parcel" HorizontalAlignment="Center" Margin="0,0,0,13"/>
         <TextBlock Text="압축 파일을 여기에 놓으세요" Style="{StaticResource H1}" FontSize="24" HorizontalAlignment="Center"/>
-        <TextBlock Text="ZIP, 7Z, MOA, RAR, TAR, ISO 등 다양한 형식을 열 수 있어요." Style="{StaticResource Note}" FontSize="14" Margin="0,9,0,23" HorizontalAlignment="Center"/>
+        <TextBlock Text="ZIP, 분할 ZIP, EGG, ALZ, 7Z, MOA, RAR 등을 열 수 있어요." Style="{StaticResource Note}" FontSize="14" Margin="0,9,0,23" HorizontalAlignment="Center"/>
         <l:MoaButton Style="{StaticResource Primary}" HorizontalAlignment="Center" Glyph="{StaticResource Folder}" Height="44" Click="ChooseArchives" AutomationProperties.Name="압축 파일 열기">
          <StackPanel Orientation="Horizontal">
           <TextBlock Text="압축 파일 열기" VerticalAlignment="Center"/>

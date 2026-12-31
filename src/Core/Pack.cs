@@ -17,26 +17,28 @@ public static partial class Archives
         => Pack(inputs, destination, level, password, progress, token, 0);
 
     public static string Pack(IReadOnlyList<string> inputs, string destination, PackLevel level,
-        string? password, IProgress<JobProgress>? progress, CancellationToken token, long volumeBytes)
+        string? password, IProgress<JobProgress>? progress, CancellationToken token, long volumeBytes, bool zipParts = false)
     {
         token.ThrowIfCancellationRequested();
         if (volumeBytes < 0) throw new ArgumentOutOfRangeException(nameof(volumeBytes));
         if (inputs.Count == 0) throw new IOException("압축할 파일이나 폴더를 추가해 주세요.");
         string result = Path.GetFullPath(destination);
         string extension = Path.GetExtension(result).ToLowerInvariant();
-        if (extension is not (".zip" or ".7z" or ".moa"))
-            throw new IOException("저장할 파일 형식을 ZIP, 7Z 또는 MOA로 선택해 주세요.");
+        if (extension is not (".zip" or ".7z" or ".moa" or ".egg"))
+            throw new IOException("저장할 파일 형식을 ZIP, 7Z, EGG 또는 MOA로 선택해 주세요.");
         if (Path.GetFileName(result).IndexOfAny(Path.GetInvalidFileNameChars()) >= 0)
             throw new IOException("저장할 파일 이름에 사용할 수 없는 문자가 있습니다.");
         string target = Native.ExtendedPath(result);
         if (File.Exists(target) || Directory.Exists(target))
             throw new IOException("저장 위치에 같은 이름의 파일이나 폴더가 있습니다. 다른 이름을 지정해 주세요.");
 
-        bool zip = extension == ".zip";
+        bool zip = extension == ".zip", egg = extension == ".egg";
+        if (zipParts && (!zip || volumeBytes == 0))
+            throw new IOException(".z01 분할은 ZIP 형식과 분할 크기를 함께 지정해 주세요.");
         if (string.IsNullOrEmpty(password)) password = null;
-        if (zip && level == PackLevel.Turbo)
+        if ((zip || egg) && level == PackLevel.Turbo)
             throw new IOException("초고속 압축은 7Z와 MOA에서 사용할 수 있습니다.");
-        if (password != null && (extension == ".moa" || level == PackLevel.Turbo))
+        if (password != null && (egg || extension == ".moa" || level == PackLevel.Turbo))
             throw new IOException("암호를 사용하려면 ZIP이나 7Z 표준·최대 압축을 선택해 주세요.");
         if (zip && password != null && (password.Length > 511 || password.Any(c => c < ' ' || c > '~')))
             throw new IOException("ZIP 암호에는 영문, 숫자, 일반 기호, 공백을 511자까지 쓸 수 있습니다. 한글 암호는 7Z를 선택해 주세요.");
@@ -72,12 +74,21 @@ public static partial class Archives
                 return;
             }
             var source = new PackInput(entries, Report, token);
-            if (zip) PackZip(output, entries, level, password, source);
+            if (egg) PackEgg(output, entries, level, source, token);
+            else if (zip) PackZip(output, entries, level, password, source);
             else PackSeven(output, entries, level, password, source, token);
         }
 
         bool verify = extension == ".moa" || level == PackLevel.Turbo;
-        if (volumeBytes > 0)
+        if (volumeBytes > 0 && (egg || zipParts))
+        {
+            using var volumes = new SpannedOutput(target, volumeBytes, token, egg);
+            volumes.Begin();
+            Write(volumes);
+            volumes.Publish();
+            if (egg) result = VolumeNames.EggVolume(result, 1);
+        }
+        else if (volumeBytes > 0)
         {
             using var volumes = new PackVolumes(target, volumeBytes, token, verify);
             Write(volumes);
@@ -100,7 +111,7 @@ public static partial class Archives
                 }
                 token.ThrowIfCancellationRequested();
                 File.SetAttributes(temp, FileAttributes.Archive);
-                File.Move(temp, target); // Same volume, no replacement if another process won the race.
+                Native.MoveFresh(temp, target, token); // Same volume, no replacement if another process won the race.
                 created = false;
             }
             finally
@@ -165,7 +176,9 @@ public static partial class Archives
         private long done;
         private int lastPercent = -1;
 
-        internal uint Copy(PackEntry item, Stream destination, bool checksum)
+        internal uint Copy(PackEntry item, Stream destination, bool checksum) => Copy(item, destination.Write, checksum);
+
+        internal uint Copy(PackEntry item, Action<byte[], int, int> write, bool checksum)
         {
             token.ThrowIfCancellationRequested();
             if (item.IsDirectory) return 0;
@@ -178,7 +191,7 @@ public static partial class Archives
                 int read = source.Read(buffer, 0, (int)Math.Min(buffer.Length, left));
                 if (read == 0) throw new EndOfStreamException("원본 파일이 잘렸습니다. " + item.Name);
                 crc?.Update(new ArraySegment<byte>(buffer, 0, read));
-                destination.Write(buffer, 0, read);
+                write(buffer, 0, read);
                 left -= read;
                 done += read;
                 int percent = (int)Math.Min(99, done * 100.0 / Total);
@@ -221,11 +234,14 @@ public static partial class Archives
                     extra.AddEntry(new NTTaggedData { LastModificationTime = item.Modified });
                     entry.ExtraData = extra.GetEntryData();
                 }
+                (output as SpannedOutput)?.BeginEntry(name);
                 zip.PutNextEntry(entry);
                 source.Copy(item, zip, false);
                 zip.CloseEntry();
             }
+            (output as SpannedOutput)?.BeginDirectory();
             zip.Finish();
+            (output as SpannedOutput)?.FinishZip();
             completed = true;
         }
         finally

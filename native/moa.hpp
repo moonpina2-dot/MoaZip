@@ -60,7 +60,7 @@ wstring extended(const wstring& path);
 wstring parent(const wstring& path);
 wstring leaf(const wstring& path);
 wstring suffix(const wstring& path);
-wstring utf16(const byte* data, size_t length);
+wstring utf16(const byte* data, size_t length, bool allowLegacy = false);
 string utf8(const wstring& s);
 wstring slashes(wstring s, wchar_t from, wchar_t to);
 void console(const wstring& line, bool error = false);
@@ -209,7 +209,7 @@ class Stage {
     void prepare(Archive& a, const wstring& source, const Job& job);
     std::unique_ptr<Sink> open(const Entry& e, size_t index, bool positioned = false);
     void verify(const Entry& e) const;
-    void publish(const wstring& target);
+    void publish(const wstring& target, const Job& job);
     wstring extract(const Archive& a, const wstring& source, const Job& job);
 };
 

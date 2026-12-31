@@ -21,12 +21,12 @@
 | 항목이 많은 압축 파일에서 원하는 파일을 찾기 어려움 | 목록을 화면에 필요한 행 중심으로 렌더링한다. 전체 상대 경로에서 검색하며, 폴더 선택은 하위 항목을 포함한다. |
 | 압축을 풀기 전 문서 내용을 확인하기 번거로움 | 한 항목만 크기 제한이 있는 메모리 스트림으로 읽는다. 미리 보기에서 파일을 실행하지 않는다. |
 | 같은 이름을 덮어쓰거나 불완전한 파일을 결과로 오인함 | 새 압축 파일은 임시 파일에, 풀기는 목적지 볼륨의 임시 폴더에 기록한다. 검증 후 이름을 바꾸며, 실패하거나 취소하면 중간 결과를 지운다. |
-| 분할 과정에서 원본 크기만큼 별도 압축 파일이 생김 | 쓰기 위치를 이동할 수 있는 분할 스트림에 직접 기록한다. 조각은 역순으로 공개해 첫 번째 파일이 마지막에 나타난다. |
+| 분할 과정에서 원본 크기만큼 별도 압축 파일이 생김 | 쓰기 위치를 이동할 수 있는 분할 스트림에 직접 기록한다. 작업을 마친 뒤 표준 분할 ZIP은 끝의 `.zip`을, EGG와 번호 분할은 첫 파일을 마지막에 공개한다. |
 | 이중 확장자 TAR를 두 번 풀고 중간 파일을 지워야 함 | 알려진 TAR 압축 형식에서 이 과정을 한 번에 실행한다. 두 번째 단계가 실패하면 중간 TAR도 정리한다. |
-| 구형 한글 ZIP에서 파일명이 깨짐 | 새 ZIP에는 UTF-8을 사용한다. 유효하지 않은 UTF-8 흔적이 있는 구형 ZIP 항목에는 CP949를 다시 적용한다. 모든 지역의 레거시 인코딩을 자동 판별하는 기능은 없다. |
+| 구형 한글 ZIP에서 파일명이 깨짐 | 새 ZIP에는 UTF-8을 사용한다. 기존 파일의 UTF-8 표시와 Unicode Path 필드, CP949 등을 확인한다. 이름과 미리 보기 본문의 문자 인코딩을 각각 바꿀 수 있다. |
 | 여러 작업 중 일부가 실패하면 대상을 찾기 어려움 | 파일별 완료·실패 결과와 경로를 세션에만 보관한다. 일괄 처리 중 오류가 난 파일과 이미 처리한 파일을 구분한다. |
 
-## 1.3의 실행 경로
+## 단일 실행 파일의 실행 경로
 
 [Windows 진입점](../native/main.cpp)은 `a`, `x`, `t`, `l`을 직접 처리한다. 화면이나 추가 기능이 필요한 경우 [데스크톱 호스트](../native/desktop.cpp)가 실행 파일의 압축된 WPF 리소스를 메모리로 읽고 .NET Framework 4.8을 시작한다. [화면의 호출부](../src/Core/Accelerated.cs)도 같은 엔진을 사용한다. 진행률, 취소 신호와 선택한 항목 번호를 전달하고 대화상자를 계속 사용할 수 있다.
 
@@ -48,6 +48,18 @@
 
 `src/Core/Native.cs`는 Windows 긴 경로를 처리한다. `PackSeven.cs`는 일반 7Z와 암호화 작성을 담당한다. `Pack.cs`와 `PackVolumes.cs`가 생성과 분할을, `ReadNative.cs`와 `ReadVolumes.cs`가 형식 탐지 및 읽기를 담당한다. `Read.cs`가 경로 유효성과 선택 항목을 처리하고 `ReadStage.cs`가 결과를 게시한다. `Jobs.cs`는 취소, 진행률, 오류와 암호 재입력을 처리한다. WPF 화면과 압축 기능은 분리되어 있다.
 
+## 1.4의 Windows 연동과 추가 형식
+
+[버전 리소스 생성](../native/build_native.py)에서 입력 코드 페이지를 UTF-8로 지정한다. [빌드 검사](../build.py)가 완성된 EXE의 파일 설명과 제품명을 Windows API를 통해 다시 읽는다. [기본 앱 등록](../src/Associations.cs)은 현재 사용자 계정에만 적용한다. [확장자 선택기](../src/FileTypePicker.cs)는 현재 연결과 무관하게 동작한다. [Windows 설정 이동](../src/DefaultChooser.cs)은 대상 확장자 행을 화면에 보이게 한 후 선택창까지만 연다. 기존 반디집 연결의 변경 안내는 실제 기본 앱이 변경된 경우에만 다음 항목으로 넘어간다.
+
+[조각 이름 처리](../src/Core/VolumeNames.cs)는 어느 조각에서 시작해도 같은 묶음의 기준 파일을 구한다. 일괄 작업은 같은 묶음에서 선택한 가장 뒤쪽의 조각도 실제로 존재하는지 확인한다. [분할 스트림](../src/Core/ReadVolumes.cs)은 파일별 구간을 가상으로 연결한다. [ZIP 처리](../src/Core/ZipVolumes.cs)는 중앙 디렉터리의 디스크별 상대 위치를 가상 스트림의 위치로 변환한다. [표준 분할 출력](../src/Core/SpannedOutput.cs)은 각 항목이 시작하는 디스크와 위치를 기록해 실제 조각에 맞는 디렉터리를 만든다.
+
+[EGG](../src/Core/EggReader.cs)는 이전·다음 조각의 ID가 서로 일치하는지 검사한다. [ALZ](../src/Core/AlzReader.cs)는 고유한 분할 표시와 [변형 BZip2](../src/Core/AlzBzip.cs)를 처리한다. 두 형식은 [블록 단위 읽기와 검증](../src/Core/BlockArchive.cs)을 공유한다. AZO 등에는 [EggDotNet](https://github.com/akolman/EggDotNet)을, LEA에는 [LEA.NET](https://github.com/hsheric0210/LEA.NET)을 사용한다. [새 EGG 생성](../src/Core/PackEgg.cs)은 UTF-8 이름과 저장 또는 Deflate 블록을 사용한다.
+
+[파일명과 텍스트 처리](../src/Core/ArchiveText.cs)는 문자표를 바꿀 때 잘못된 바이트를 대체 문자로 조용히 넘기지 않는다. ZIP의 Unicode Path 필드는 원래 이름의 CRC가 맞을 때 사용한다. 사용자가 선택한 문자 인코딩으로 목록을 다시 읽은 뒤 검사, 미리 보기, 선택 풀기에도 같은 설정을 전달한다. 경로 검사는 최종 해석한 이름에 적용한다.
+
+추가 형식에는 [Lhasa](https://github.com/fragglet/lhasa), [RHash](https://github.com/rhash/RHash), [ZPAQ](https://github.com/zpaq/zpaq), [libmspack](https://github.com/kyz/libmspack)을 정적으로 연결한다. [ACE 해제기](../src/Core/AceDecoder.cs)는 [acefile](acefile.txt)을 참고했다. [디스크 이미지](../src/Core/DiscArchive.cs)는 [DiscUtils](https://github.com/DiscUtils/DiscUtils)를 사용하며 [LZMS 리소스](../src/Core/WimResources.cs)는 [Windows 압축 API](https://learn.microsoft.com/en-us/windows/win32/cmpapi/using-the-compression-api)로 푼다.
+
 ## 측정과 제한
 
 [측정 절차와 원자료](../benchmarks/README.md)는 이 컴퓨터의 반디집 7.45.0.1 콘솔과 모아집 압축 함수를 별도 프로세스로 실행한 결과다. 합성 자료 1,004개를 ZIP 레벨 5로 압축한 예열 후 3회 중앙값은 각각 452ms와 298ms였다. 예열 순서를 바꾸면 442ms와 271ms였다. 프로그램 창을 띄우는 시간, 다른 형식, 대용량 동영상, 모든 하드웨어의 성능은 이 실험에서 비교하지 않았다.
@@ -59,3 +71,5 @@
 1.2.0은 실행 파일 한 개로 배포한다. [성능 측정과 검증 기록](../benchmarks/7z.md)에 새 코덱의 차이를 기록했다. Windows 기본 앱 안내는 현재 연결의 소유자를 조회해 사용자가 고른 항목만 추적한다. 윈도우 설정의 선택 항목을 찾지 못하면 확장자를 표시해 직접 선택할 수 있게 한다.
 
 1.3.0의 [버전별 비교](../benchmarks/1.3.0.md)에는 1.1이 만든 기존 압축 파일을 세 버전으로 읽는 실험도 포함했다. 엔진 검사와 WPF 검사는 관리 코드와 단일 실행 파일 호스트 양쪽에서 실행한다. [별도의 파일 형식 검사](../tests/archive_cases.py)에서는 압축된 7Z 헤더, 큰 솔리드 스트림, ZIP 데이터 설명자, 손상된 파일의 정리와 독립 해제기 호환성을 검증한다.
+
+1.4.0의 [형식별 지원 범위와 검증 기록](compatibility.md)은 내부 회귀 검사, 별도 프로그램과의 비교 및 실제 Windows 설정 확인을 구분한다.

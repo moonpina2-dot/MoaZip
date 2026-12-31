@@ -22,7 +22,7 @@ internal enum DefaultApp { Other, Bandizip, MoaZip }
 // The registry root and shell callbacks are injectable for isolated Windows tests.
 internal sealed class Associations(RegistryKey user, string executable, Action notify,
     Action<string> launch, bool supportsAppPage, Func<string, DefaultApp>? resolve = null,
-    Func<string, CancellationToken, Task<bool>>? navigate = null)
+    Func<string, CancellationToken, bool, Task<bool>>? navigate = null)
 {
     private const string Name = "모아집";
     private const string Registered = @"Software\RegisteredApplications";
@@ -77,9 +77,19 @@ internal sealed class Associations(RegistryKey user, string executable, Action n
 
     public DefaultApp Owner(string extension) => resolve?.Invoke(extension) ?? DefaultApp.Other;
 
-    internal Task<bool> OpenChooser(string extension, CancellationToken token) =>
-        supportsAppPage && navigate != null && Owner(extension) == DefaultApp.Bandizip
-            ? navigate(extension, token) : Task.FromResult(false);
+    // Advertise the common set up front and retain individually requested
+    // extensions such as .z100 without populating Settings with thousands of rows.
+    internal IEnumerable<string> Formats()
+    {
+        using var types = user.OpenSubKey(Capabilities + @"\FileAssociations");
+        return Desktop.Extensions.Concat((types?.GetValueNames() ?? Array.Empty<string>())
+            .Where(Core.VolumeNames.VolumeExtension)).Distinct(StringComparer.OrdinalIgnoreCase);
+    }
+
+    internal Task<bool> OpenChooser(string extension, CancellationToken token, bool onlyBandizip = true) =>
+        supportsAppPage && navigate != null && Desktop.CanAssociate(extension) &&
+            !token.IsCancellationRequested && (!onlyBandizip || Owner(extension) == DefaultApp.Bandizip)
+            ? navigate(extension, token, onlyBandizip) : Task.FromResult(false);
 
     private static bool SupportsAppPage()
     {
@@ -100,16 +110,22 @@ internal sealed class Associations(RegistryKey user, string executable, Action n
     internal static bool HasAppPage(int build, int revision) =>
         build > 22621 || (build == 22621 && revision >= 1555) || (build == 22000 && revision >= 1817);
 
-    private IEnumerable<(string Key, string Name, string Value)> Entries()
+    private IEnumerable<(string Key, string Name, string Value)> Entries(string? extra = null)
     {
         string icon = $"\"{executable}\",0";
         yield return (Handler, "", "모아집 압축 파일");
+        yield return (Handler, "FriendlyTypeName", "모아집 압축 파일");
+        yield return (Handler + @"\Application", "ApplicationName", Name);
+        yield return (Handler + @"\Application", "ApplicationIcon", icon);
+        yield return (Handler + @"\Application", "ApplicationDescription", "압축 파일을 열고 내용을 확인하거나 압축을 풉니다.");
         yield return (Handler + @"\DefaultIcon", "", icon);
         yield return (Handler + @"\shell\open\command", "", $"\"{executable}\" --open \"%1\"");
         yield return (Capabilities, "ApplicationName", Name);
         yield return (Capabilities, "ApplicationDescription", "압축 파일을 열고 내용을 확인하거나 압축을 풉니다.");
         yield return (Capabilities, "ApplicationIcon", icon);
-        foreach (string ext in Desktop.Extensions)
+        var formats = Formats();
+        if (extra != null) formats = formats.Union(new[] { extra }, StringComparer.OrdinalIgnoreCase);
+        foreach (string ext in formats)
         {
             yield return (Capabilities + @"\FileAssociations", ext, ProgId);
             yield return (Classes + ext + @"\OpenWithProgids", ProgId, "");
@@ -147,16 +163,17 @@ internal sealed class Associations(RegistryKey user, string executable, Action n
     private bool NameInUse() => Read(Registered, Name) is object path &&
         !string.Equals(path as string, Capabilities, StringComparison.OrdinalIgnoreCase);
 
-    public void RegisterAndOpen()
+    public void RegisterAndOpen(string? extension = null)
     {
+        if (extension != null && !Desktop.CanAssociate(extension)) throw new IOException("지원하는 확장자를 입력해 주세요.");
         if (!File.Exists(executable)) throw new FileNotFoundException("모아집 실행 파일이 이동되었습니다. 새 위치에서 다시 실행해 주세요.");
         if (NameInUse()) throw new IOException("다른 프로그램이 같은 이름으로 등록되어 있습니다. Windows 기본 앱 설정을 확인해 주세요.");
         var state = State;
-        if (state != Registration.Current)
+        if (state != Registration.Current || (extension != null && !Formats().Contains(extension, StringComparer.OrdinalIgnoreCase)))
         {
             try
             {
-                foreach (var entry in Entries())
+                foreach (var entry in Entries(extension))
                 {
                     using var key = user.CreateSubKey(entry.Key);
                     key.SetValue(entry.Name, entry.Value, RegistryValueKind.String);
@@ -203,7 +220,7 @@ internal sealed class Associations(RegistryKey user, string executable, Action n
             using var apps = user.OpenSubKey(Registered, true);
             apps?.DeleteValue(Name, false);
         }
-        foreach (var ext in Desktop.Extensions.Concat(Desktop.RetiredExtensions)) RemoveCandidate(ext);
+        foreach (var ext in Formats().Concat(Desktop.RetiredExtensions)) RemoveCandidate(ext);
         user.DeleteSubKeyTree(Capabilities, false);
         user.DeleteSubKeyTree(Handler, false);
         notify();

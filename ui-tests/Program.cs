@@ -1,8 +1,10 @@
 using System;
 using System.Diagnostics;
 using System.IO;
+using System.IO.Compression;
 using System.Linq;
 using System.Reflection;
+using System.Text;
 using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Controls;
@@ -10,6 +12,7 @@ using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using System.Windows.Threading;
 using MoaZip;
+using MoaZip.Core;
 
 // Drive the built WPF window, not a separate mock of its event handlers.
 // Pass a directory if PNG snapshots of the window are useful during development.
@@ -70,7 +73,7 @@ internal static class Program
         (Task)typeof(MainWindow).GetMethod("AcceptArgs", BindingFlags.NonPublic | BindingFlags.Instance)
             .Invoke(window, new object[] { paths });
 
-    private static async Task CheckPreview(bool image)
+    private static async Task CheckPreview(bool image, bool checkEncoding = false)
     {
         bool rendered = false;
         var inspect = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(50) };
@@ -80,7 +83,16 @@ internal static class Program
             if (dialog == null || !dialog.IsLoaded) return;
             var content = ((Border)dialog.Content).Child;
             rendered = image ? content is Image { Source: BitmapImage { PixelWidth: 8 } } :
-                content is TextBox { IsReadOnly: true, Text: "서울에서 출발" };
+                LogicalTreeHelper.FindLogicalNode(content, "PreviewText") is TextBox { IsReadOnly: true, Text: "서울에서 출발" };
+            if (rendered && checkEncoding)
+            {
+                var picker = (ComboBox)LogicalTreeHelper.FindLogicalNode(content, "TextEncoding");
+                var text = (TextBox)LogicalTreeHelper.FindLogicalNode(content, "PreviewText");
+                picker.SelectedIndex = 1;
+                rendered = text.Text.Length == 0;
+                picker.SelectedIndex = 2;
+                rendered &= text.Text == "서울에서 출발";
+            }
             inspect.Stop();
             dialog.Close();
         };
@@ -89,7 +101,7 @@ internal static class Program
         {
             Click("PreviewButton");
             await WaitForJob();
-            Check(rendered, image ? "Image preview" : "Text preview");
+            Check(rendered, image ? "Image preview" : checkEncoding ? "CP949 text preview and encoding recovery" : "Text preview");
         }
         finally { inspect.Stop(); }
     }
@@ -197,11 +209,130 @@ internal static class Program
         await Task.Delay(260);
         files.SelectedIndex = 0;
         await CheckPreview(false);
+        await CheckParts(root);
+        await CheckTransientLock(root);
+    }
+
+    private static async Task CheckTransientLock(string root)
+    {
+        string file = Path.Combine(root, "잠시 사용 중.tmp"), target = file + ".done";
+        File.WriteAllText(file, "모아집");
+        using (var held = File.OpenRead(file))
+        {
+            Task moved = Task.Run(() => MoaZip.Core.Native.MoveFresh(file, target, default));
+            await Task.Delay(100);
+            held.Dispose();
+            await moved;
+        }
+        Check(!File.Exists(file) && File.ReadAllText(target) == "모아집", "Retry a temporary Windows file sharing conflict");
+        File.WriteAllText(file, "새 결과");
+        using (var held = File.OpenRead(file))
+        using (var cancel = new System.Threading.CancellationTokenSource(60))
+        {
+            bool cancelled = false;
+            try { await Task.Run(() => MoaZip.Core.Native.MoveFresh(file, file + ".cancel", cancel.Token)); }
+            catch (OperationCanceledException) { cancelled = true; }
+            Check(cancelled && File.Exists(file) && !File.Exists(file + ".cancel"), "Cancel while waiting for a locked file");
+        }
+        try { MoaZip.Core.Native.MoveFresh(file, target, default); }
+        catch (IOException) { }
+        Check(File.ReadAllText(target) == "모아집" && File.ReadAllText(file) == "새 결과", "Never replace an existing target on retry");
+    }
+
+    private static async Task CheckParts(string root)
+    {
+        const string greeting = "모아집 한글 📁\r\n서로 다른 줄";
+        foreach (int page in new[] { 65001, 1200, 1201, 12000, 12001 })
+        {
+            var codec = Encoding.GetEncoding(page);
+            var original = codec.GetPreamble().Concat(codec.GetBytes(greeting)).ToArray();
+            Check(ArchiveText.Preview(original, 0).Value == greeting, "Recognize Unicode BOM " + page);
+        }
+        string broken = Encoding.GetEncoding(1252).GetString(Encoding.UTF8.GetBytes("모아집"));
+        byte[] mixed = Encoding.UTF8.GetBytes("정상 한글\n" + broken + ".zip");
+        Check(ArchiveText.Preview(mixed, 0).Value.EndsWith(broken + ".zip") &&
+            ArchiveText.Preview(mixed, ArchiveText.RepairUtf8).Value == "정상 한글\n모아집.zip" &&
+            ArchiveText.Restore("깨짐 �.txt") == "깨짐 �.txt", "Opt-in reversible UTF-8 name and preview recovery");
+        string emoji = Encoding.GetEncoding(28591).GetString(Encoding.UTF8.GetBytes("📦"));
+        Check(ArchiveText.Restore($"폴더 📂/문서_{broken}_정상{emoji} �.txt") == "폴더 📂/문서_모아집_정상📦 �.txt" &&
+            ArchiveText.Restore("문서 \u00ed\u00a0\u0080.txt") == "문서 \u00ed\u00a0\u0080.txt",
+            "Repair mixed names without changing valid Hangul, emoji or missing bytes");
+        var format = Element<ComboBox>("Format");
+        var files = Element<DataGrid>("Files");
+        var style = Element<ComboBox>("ZipVolumeStyle");
+        var encoding = Element<ComboBox>("NameEncoding");
+        Click("PackTab");
+        await WaitForJob();
+        format.SelectedIndex = 3;
+        Check(!Element<CheckBox>("Encrypt").IsEnabled && Element<TextBox>("Destination").Text.EndsWith(".egg"),
+            "EGG pack controls");
+        string egg = Path.Combine(root, "묶음.egg");
+        Element<TextBox>("Destination").Text = egg;
+        Click("StartButton");
+        await WaitForJob();
+        Check(File.Exists(egg), "EGG creation from WPF");
+        Click("ResultButton");
+        await WaitForJob();
+        Check(files.Items.Count == 5 && encoding.IsVisible &&
+            Element<TextBlock>("Summary").Text.StartsWith("EGG"), "EGG browsing and encoding picker");
+
+        Click("PackTab");
+        await WaitForJob();
+        format.SelectedIndex = 0;
+        var volumes = Element<ComboBox>("Volumes");
+        volumes.SelectedIndex = 1;
+        Check(style.IsVisible && style.SelectedIndex == 0, "Default ZIP split style");
+        ((ComboBoxItem)volumes.SelectedItem).Tag = "1"; // Use 1 MiB parts in this test.
+        string large = Path.Combine(root, "분할 파일.bin");
+        using (var file = File.Create(large)) file.SetLength(2300000);
+        await Send("--pack", large);
+        Element<ComboBox>("Level").SelectedIndex = 0;
+        string zip = Path.Combine(root, "큰 파일.zip");
+        string z01 = Path.ChangeExtension(zip, "z01"), z02 = Path.ChangeExtension(zip, "z02");
+        Element<TextBox>("Destination").Text = zip;
+        int count = files.Items.Count;
+        Click("StartButton");
+        await WaitForJob();
+        Check(File.Exists(zip) && File.Exists(z01) && File.Exists(z02), "Create .z01, .z02 and .zip from WPF");
+        await Send("--open", z02, zip, z01);
+        Check(files.Items.Count == count + 3 && Element<TextBlock>("Summary").Text.StartsWith("ZIP"),
+            "Open multiple ZIP pieces as a single archive");
+        await Send("--test", z02, z01, egg, zip);
+        Check(Element<TextBlock>("Status").Text.Contains("2개 완료"), "Test each volume set only once");
+        Check(MainWindow.GroupVolumes(new[] { z02 }).Single() == z02 &&
+              MainWindow.GroupVolumes(new[] { zip, z01, z02 }).Single() == z02,
+            "Verify the highest selected part, even if a ZIP with the same stem exists");
+        await Send(z02, large);
+        Check(files.Items.Cast<FileRow>().Any(f => f.FullName == z02) &&
+              !files.Items.Cast<FileRow>().Any(f => f.FullName == zip),
+            "Keep actual split pieces when packing a mix of documents and archive parts");
+        await Send("--pack", z01, z02, zip);
+        Check(new[] { z01, z02, zip }.All(path => files.Items.Cast<FileRow>().Any(f => f.FullName == path)),
+            "Keep explicitly packed parts separate");
+
+        string japanese = Path.Combine(root, "문자.zip");
+        byte[] bytes = Encoding.GetEncoding(949).GetBytes("서울에서 출발");
+        using (var writer = new ZipArchive(File.Create(japanese), ZipArchiveMode.Create, false, Encoding.GetEncoding(932)))
+        using (var stream = writer.CreateEntry("日本語.txt").Open()) stream.Write(bytes, 0, bytes.Length);
+        await Send("--open", japanese);
+        encoding.SelectedIndex = 3;
+        await WaitForJob();
+        Check(files.Items.Count == 1 && ((FileRow)files.Items[0]).Name == "日本語.txt", "Reload ZIP with Shift-JIS filenames");
+        files.SelectedIndex = 0;
+        await CheckPreview(false, true);
+        string output = Path.Combine(root, "문자 결과");
+        Element<TextBox>("Destination").Text = output;
+        Click("StartButton");
+        await WaitForJob();
+        Check(File.ReadAllBytes(Path.Combine(output, "日本語.txt")).SequenceEqual(bytes), "Extract with the selected encoding");
+        await Send("--open", egg);
+        Check(encoding.SelectedIndex == 0, "Reset manual filename encoding on opening a different archive");
     }
 
     [STAThread]
     private static int Main(string[] args)
     {
+        Console.OutputEncoding = new System.Text.UTF8Encoding(false);
         AppContext.SetSwitch("Switch.System.Windows.Media.ShouldRenderEvenWhenNoDisplayDevicesAreAvailable", true);
         AppContext.SetSwitch("Switch.System.Windows.Media.ShouldNotRenderInNonInteractiveWindowStation", false);
         RenderOptions.ProcessRenderMode = System.Windows.Interop.RenderMode.SoftwareOnly;

@@ -52,7 +52,10 @@ public partial class MainWindow
     private CheckBox UnpackTar => Part<CheckBox>(Work);
     private TextBlock ExtractHint => Part<TextBlock>(Work);
     private StackPanel PackOptions => Part<StackPanel>(Work);
+    private ComboBox NameEncoding => Part<ComboBox>(Work);
     private ComboBox Format => Part<ComboBox>(Work);
+    private ComboBox ZipVolumeStyle => Part<ComboBox>(Work);
+    private ComboBoxItem EggOption => Part<ComboBoxItem>(Work);
     private ComboBoxItem MoaOption => Part<ComboBoxItem>(Work);
     private ComboBox Level => Part<ComboBox>(Work);
     private ComboBoxItem TurboOption => Part<ComboBoxItem>(Work);

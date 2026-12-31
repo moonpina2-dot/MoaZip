@@ -270,7 +270,7 @@ wstring create(Job& job, const wstring& target, int count, const wchar_t* const*
         write_seven(sink, a);
         sink.finish(0, true);
         job.check();
-        stage.publish(path);
+        stage.publish(path, job);
         return target;
     }
     if (zip) support(a.entries.size() < 65535 && a.total < UINT32_MAX - maxIndex);
@@ -395,7 +395,7 @@ wstring create(Job& job, const wstring& target, int count, const wchar_t* const*
         write_seven(sink, a);
     sink.finish(0, true);
     job.check();
-    stage.publish(path);
+    stage.publish(path, job);
     return target;
 }
 

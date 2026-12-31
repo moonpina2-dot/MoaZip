@@ -142,7 +142,7 @@ internal sealed class PackVolumes : Stream
                 token.ThrowIfCancellationRequested();
                 string path = Part(staging, parts - 1);
                 File.SetAttributes(path, FileAttributes.Archive);
-                File.Move(path, Part(target, parts - 1));
+                Native.MoveFresh(path, Part(target, parts - 1), token);
                 parts--;
             }
         }

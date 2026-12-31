@@ -67,7 +67,7 @@ internal static class AssociationTests
         owners[".unrelated"] = DefaultApp.Bandizip; // Unsupported even though Bandizip owns it.
         var apps = new Associations(root, exe, () => notifications++, launches.Add, true,
             ext => owners.TryGetValue(ext, out var app) ? app : DefaultApp.Other,
-            (ext, token) => { pickers.Add(ext); return Task.FromResult(true); });
+            (ext, token, onlyBandizip) => { pickers.Add(ext); return Task.FromResult(true); });
         var dialog = owner.SettingsDialog(apps, false, enabled => Desktop.SetMenu(root, enabled));
         dialog.WindowStartupLocation = WindowStartupLocation.Manual;
         dialog.ShowActivated = dialog.ShowInTaskbar = false;
@@ -88,6 +88,27 @@ internal static class AssociationTests
             var pin = Control<CheckBox>("PinGuide");
             var choices = Control<WrapPanel>("BandizipFormats");
             var count = Control<TextBlock>("GuideStatus");
+            var all = Control<ComboBox>("AllFormats");
+            var choose = Control<Button>("ChooseFormat");
+            var current = Control<TextBlock>("CurrentHandler");
+            var covered = (".zip .z01 .z02 .z99 .zipx .zx01 .zx99 .egg .alz .a00 .a99 .r00 .r99 .001 .002 .099 " +
+                ".arj .lz4 .br .bh .pma .aes .zpaq .pea .uu .uue .xxe .rar .ace .arc .7z .tar .bz .gz .bz2 .xz " +
+                ".lz .lzma .tbz .tbz2 .tgz .tlz .txz .z .zst .wim .esd .iso .udf .chm .c00 .c99 " +
+                ".epub .gzip .bzip2 .zstd .taz .tlz4 .tbr .moa .apk .jar .war .xpi .cbz .cbr").Split(' ');
+            Check(covered.All(e => Desktop.IsArchive("테스트" + e.ToUpperInvariant()) && all.Items.Contains(e) &&
+                Desktop.Filter.Contains("*" + e)) && all.Items.Count == Desktop.Extensions.Count &&
+                Desktop.IsArchive("테스트.z100") && Desktop.IsArchive("테스트.zx100") &&
+                Desktop.IsArchive("테스트.7z.102") && Desktop.IsArchive("테스트.c100") &&
+                !Desktop.IsArchive("일반 파일.z00") && !Desktop.IsArchive("테스트.z03.txt"),
+                "Consistent chooser, file filter and multipart recognition");
+            var filters = new HashSet<string>(Desktop.Filter.Split('|')[1].Split(';'));
+            Check(Desktop.Extensions.All(ext => Desktop.IsArchive("압축" + ext.ToUpperInvariant()) &&
+                  all.Items.Contains(ext) && filters.Contains("*" + ext)) &&
+                  new[] { "*.z???*", "*.zx???*", "*.1??*", "*.c1??", "*.c2??" }.All(filters.Contains),
+                  "Every registered extension also appears in the file picker");
+            Check(all.Text == ".zip" && choose.IsEnabled && current.Text.Contains("모아집") &&
+                new[] { "zip", "z01", "z02", "egg", "alz", "7z" }.All(ext => Control<Button>("Quick_" + ext).IsVisible),
+                "Quick settings visible for current, unassigned and Bandizip formats");
             Check(Associations.Classify("Bandizip.7z") == DefaultApp.Bandizip &&
                   Associations.Classify(@"Applications\BANDIZIP.exe") == DefaultApp.Bandizip &&
                   Associations.Classify(@"C:\Tools\Bandizip.exe") == DefaultApp.Bandizip &&
@@ -129,11 +150,15 @@ internal static class AssociationTests
                 Read(capabilities + @"\FileAssociations", ext) == "MoaZip.Archive" &&
                 Read(@"Software\Classes\" + ext + @"\OpenWithProgids", "MoaZip.Archive") == ""),
                 "All archive types offered without replacing defaults");
+            Check(Read(handler, "FriendlyTypeName") == "모아집 압축 파일" &&
+                Read(handler + @"\Application", "ApplicationName") == "모아집", "Korean Windows program and file labels");
             Check(stop.IsVisible && choices.Children.Count == 7 && count.Text.Contains("반디집 7개") &&
                 choices.Children.OfType<TextBlock>().All(c => !c.Text.Contains(".rar")), "Track chosen file types only");
             Check(pickers.SequenceEqual(new[] { ".7z" }), "Only the first pending extension is opened");
             const string group = "SystemSettings_DefaultApps_App_User_모아집.7zDefaultAssociation_ButtonEntityItem";
             Check(DefaultChooser.Matches(group, ".7z, 반디집", ".7z") &&
+                DefaultChooser.Matches(group.Replace(".7zDefaultAssociation", ".z01ChooseDefault"), ".z01", ".z01") &&
+                !DefaultChooser.Matches(group.Replace(".7z", ".z01"), ".z010, 모아집", ".z01") &&
                 !DefaultChooser.Matches(group, ".7zip, 반디집", ".7z") &&
                 !DefaultChooser.Matches(group.Replace("모아집", "Other"), ".7z, 반디집", ".7z"),
                 "Only match MoaZip settings and the exact extension row");
@@ -156,6 +181,18 @@ internal static class AssociationTests
             open.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
             Check(Read(moaMenu) == $"\"{exe}\" --open \"%1\"" && Read(zipMenu) == $"\"{exe}\" --extract \"%1\"" &&
                   notifications == 1 && launches.Count == 2 && launches[1] == deepLink, "Independent menu and repeat settings launch");
+            foreach (var name in new[] { "zip", "z01", "z02", "egg" })
+                Control<Button>("Quick_" + name).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            Check(pickers.Skip(2).SequenceEqual(new[] { ".zip", ".z01", ".z02", ".egg" }) &&
+                all.Text == ".egg" && Preserved(), "Direct chooser for unassigned and already assigned extensions");
+            all.Text = " .bad ";
+            await dialog.Dispatcher.InvokeAsync(dialog.UpdateLayout, DispatcherPriority.ApplicationIdle);
+            Check(!choose.IsEnabled && current.Text.Contains("확장자"), "Reject unsupported file type without launching");
+            all.Text = "*.Z99";
+            await dialog.Dispatcher.InvokeAsync(dialog.UpdateLayout, DispatcherPriority.ApplicationIdle);
+            choose.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            Check(choose.IsEnabled && pickers.Last() == ".z99" && notifications == 1 && Preserved(),
+                "Search and open normalized extensions without changing defaults");
 
             string movedExe = Path.Combine(temp, "다른 위치", "MoaZip.exe");
             Directory.CreateDirectory(Path.GetDirectoryName(movedExe));
@@ -188,6 +225,21 @@ internal static class AssociationTests
             explorer.IsChecked = false;
             explorer.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
             Check(Read(moaMenu) == null && Read(zipMenu) == null && Preserved(), "Remove context menu independently");
+            foreach (string invalid in new[] { ".exe", ".z00", ".000", ".z12x", ".12", ".z100\\test", ".z101\n" })
+                Check(!Desktop.CanAssociate(invalid), "Reject invalid or non-archive extensions (" + invalid.Trim() + ")");
+            all.Text = "Z100";
+            await dialog.Dispatcher.InvokeAsync(dialog.UpdateLayout, DispatcherPriority.ApplicationIdle);
+            choose.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            const string extraType = capabilities + @"\FileAssociations";
+            const string extraOwner = @"Software\Classes\.z100\OpenWithProgids";
+            Check(choose.IsEnabled && pickers.Last() == ".z100" && apps.State == Registration.Current &&
+                all.Items.Contains(".z100") && apps.Formats().Contains(".z100") &&
+                Read(extraType, ".z100") == "MoaZip.Archive" && Read(extraOwner, "MoaZip.Archive") == "" &&
+                Read(extraType, ".z101") == null && Preserved(), "Register individual high numbered volumes on demand");
+            using (var item = root.CreateSubKey(extraOwner)) item.SetValue("Other.App", "");
+            apps.Remove();
+            Check(Read(extraOwner, "MoaZip.Archive") == null && Read(extraOwner, "Other.App") == "" &&
+                apps.State == Registration.Missing && Preserved(), "Remove only the requested high numbered candidate");
             if (Desktop.RetiredExtensions.FirstOrDefault() is string old)
             {
                 const string formats = capabilities + @"\FileAssociations";

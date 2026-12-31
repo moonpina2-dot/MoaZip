@@ -56,16 +56,19 @@ void record(Buffer& h, const Entry& e, const Block& b, bool directory) {
 }
 
 u64 timestamp(Cursor extra, u32 dos) {
+    u64 result = 0;
     while (extra.left()) {
         auto tag = extra.two(), n = extra.two();
+        support(tag != 0x7075); // Check Unicode Path CRC and decode in the managed reader.
         Cursor field(extra.take(n), n);
         if (tag == 10 && n == 32) {
             field.four();
-            if (field.two() == 1 && field.two() == 24) return field.eight();
+            if (field.two() == 1 && field.two() == 24) result = field.eight();
         }
-        if (tag == 0x5455 && n >= 5 && (field.one() & 1))
-            return (u64(field.four()) + 11644473600ULL) * 10000000;
+        if (!result && tag == 0x5455 && n >= 5 && (field.one() & 1))
+            result = (u64(field.four()) + 11644473600ULL) * 10000000;
     }
+    if (result) return result;
     FILETIME localTime, utc;
     return DosDateTimeToFileTime((WORD)(dos >> 16), (WORD)dos, &localTime) &&
                    LocalFileTimeToFileTime(&localTime, &utc)
@@ -122,7 +125,9 @@ void read_zip(const File& f, Archive& a) {
     Cursor tail(end);
     support(tail.four() == endOfDirectory && !tail.four());
     auto count = tail.two();
-    support(count != 65535 && count == tail.two());
+    // Empty-looking end records may also occur in the last few bytes of
+    // a raw split archive's comment. Let the volume-aware reader decide.
+    support(count && count != 65535 && count == tail.two());
     auto length = tail.four(), start = tail.four();
     support(tail.two() == f.length - eocd - 22 && start + u64(length) == eocd && length <= maxIndex);
     require(count <= length / 46);
@@ -162,7 +167,7 @@ void read_zip(const File& f, Archive& a) {
         const byte* name = c.take(nameLength);
         if (!(flags & 0x800))
             support(std::none_of(name, name + nameLength, [](byte ch) { return ch >= 128; }));
-        e.name = utf16(name, nameLength);
+        e.name = utf16(name, nameLength, true);
         e.modified = timestamp(Cursor(c.take(extra), extra), dos);
         c.take(comment);
         if (e.name.back() == L'/' || e.name.back() == L'\\') {

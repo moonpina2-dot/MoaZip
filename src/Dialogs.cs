@@ -93,7 +93,7 @@ public partial class MainWindow
             Content = panel, VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
             HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled, MaxHeight = Math.Max(220, SystemParameters.WorkArea.Height - 130)
         };
-        var dialog = CreateDialog("설정", scroll, Math.Min(534, SystemParameters.WorkArea.Width - 16));
+        var dialog = CreateDialog("설정", scroll, Math.Min(562, SystemParameters.WorkArea.Width - 16));
         ((Border)dialog.Content).Background = dialog.Background;
         Border Divider() => new() { Height = 1, Background = Resource<Brush>("Line"), Margin = new Thickness(0, 20, 0, 16) };
         var header = new DockPanel { Margin = new Thickness(0, 0, 0, 12) };
@@ -106,7 +106,9 @@ public partial class MainWindow
         title.VerticalAlignment = VerticalAlignment.Center;
         header.Children.Add(title);
         panel.Children.Add(header);
-        panel.Children.Add(Note("Windows 설정에서 확장자별로 모아집을 선택하세요.\n이 창으로 돌아오면 실제로 바뀐 연결을 다시 확인합니다."));
+        panel.Children.Add(Note("확장자를 고른 뒤 Windows에서 모아집을 선택하고 ‘기본값 설정’을 누르세요."));
+        var picker = new StackPanel();
+        panel.Children.Add(picker);
 
         var guide = new StackPanel();
         panel.Children.Add(guide);
@@ -138,9 +140,9 @@ public partial class MainWindow
             badge.Background = state == Registration.Outdated ? Brushes.MistyRose : Resource<Brush>("Soft");
             open.Content = state switch
             {
-                Registration.Current => $"전체 {Desktop.Extensions.Count}개 형식 설정",
-                Registration.Outdated => "전체 형식 등록 갱신 및 설정",
-                _ => "전체 형식 등록 및 설정"
+                Registration.Current => "전체 확장자 설정",
+                Registration.Outdated => "등록 갱신 및 전체 설정",
+                _ => "모아집 등록 및 전체 설정"
             };
             remove.Visibility = VisibleWhen(state != Registration.Missing);
             hint.Foreground = Resource<Brush>("Dull");
@@ -170,9 +172,12 @@ public partial class MainWindow
             }
         }
 
-        Action endGuide = AddBandizipGuide(dialog, guide, apps, ChangeRegistration);
-        open.Click += (_, _) => ChangeRegistration(() => { endGuide(); apps.RegisterAndOpen(); });
-        remove.Click += (_, _) => ChangeRegistration(() => { endGuide(); apps.Remove(); });
+        Action cancelPicker = () => { };
+        void StartGuide(Action action) { cancelPicker(); ChangeRegistration(action); }
+        Action endGuide = AddBandizipGuide(dialog, guide, apps, StartGuide);
+        cancelPicker = AddFileTypePicker(dialog, picker, apps, endGuide, ChangeRegistration);
+        open.Click += (_, _) => StartGuide(() => { endGuide(); apps.RegisterAndOpen(); });
+        remove.Click += (_, _) => StartGuide(() => { endGuide(); apps.Remove(); });
         Refresh();
         panel.Children.Add(Divider());
         panel.Children.Add(Note("파일 탐색기", true));
@@ -251,7 +256,11 @@ public partial class MainWindow
         header.Children.Add(title);
         panel.Children.Add(header);
         var formats = new WrapPanel { Name = "BandizipFormats", Margin = new Thickness(0, 6, 0, 8), ItemHeight = 27, ItemWidth = 86 };
-        panel.Children.Add(formats);
+        panel.Children.Add(new ScrollViewer
+        {
+            MaxHeight = 160, Content = formats, VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+            HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled
+        });
         var buttons = new WrapPanel();
         var start = new MoaButton
         {
@@ -318,7 +327,7 @@ public partial class MainWindow
             formats.Children.Clear();
             if (targets == null)
             {
-                available = Desktop.Extensions.Where(ext => apps.Owner(ext) == DefaultApp.Bandizip)
+                available = apps.Formats().Where(ext => apps.Owner(ext) == DefaultApp.Bandizip)
                     .OrderBy(ext => ext, StringComparer.Ordinal).ToArray();
                 bool any = available.Length > 0;
                 if (!any)
@@ -331,7 +340,7 @@ public partial class MainWindow
                 foreach (var ext in available)
                 {
                     var check = new CheckBox { Content = ext, IsChecked = !excluded.Contains(ext) };
-                    if (ext == ".001") check.ToolTip = "MOA, ZIP, 7Z의 첫 번째 분할 파일을 지원합니다.";
+                    if (ext == ".001") check.ToolTip = "MOA, ZIP, 7Z의 분할 파일을 같은 폴더에 모아 주세요.";
                     check.Click += (_, _) =>
                     {
                         if (check.IsChecked == true) excluded.Remove(ext); else excluded.Add(ext);
@@ -340,7 +349,7 @@ public partial class MainWindow
                     formats.Children.Add(check);
                 }
                 start.Visibility = Visibility.Visible;
-                tip.Text = "Windows에서 형식마다 모아집을 선택하세요. 가능한 경우 다음 선택 창을 자동으로 엽니다.";
+                tip.Text = "Windows에서 모아집을 선택하면 다음 형식의 선택 창을 엽니다.";
                 Selection();
                 return;
             }
@@ -456,22 +465,7 @@ public partial class MainWindow
         }
         else
         {
-            string text;
-            try
-            {
-                using var stream = new MemoryStream(data, false);
-                using var reader = new StreamReader(stream, new UTF8Encoding(false, true), true);
-                text = reader.ReadToEnd();
-            }
-            catch (DecoderFallbackException) { text = Encoding.GetEncoding(949).GetString(data); }
-            if (text.IndexOf('\0') >= 0) throw new IOException("텍스트로 표시할 수 없는 파일입니다.");
-            content = new TextBox
-            {
-                Text = text, IsReadOnly = true, FontFamily = new FontFamily("Consolas, Malgun Gothic"),
-                FontSize = 14, Height = double.NaN, VerticalContentAlignment = VerticalAlignment.Top,
-                VerticalScrollBarVisibility = ScrollBarVisibility.Auto, HorizontalScrollBarVisibility = ScrollBarVisibility.Auto,
-                BorderThickness = new Thickness(0), Padding = new Thickness(12)
-            };
+            content = TextPreview(data);
         }
         var dialog = CreateDialog(name, content, Math.Min(830, ActualWidth - 42));
         dialog.SizeToContent = SizeToContent.Manual;

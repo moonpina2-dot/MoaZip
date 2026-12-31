@@ -57,6 +57,7 @@ def test(project, executable, desktop, codecs):
 
 
 def test_single(output):
+    from tests.volume_cases import backup_cases, egg_cases, image_cases, other_cases, writer_cases, zip_cases
     from tests.archive_cases import block_cases, descriptor_cases, solid_cases, stored_cases, windowed_case
 
     with windows_folder() as work:
@@ -75,6 +76,17 @@ def test_single(output):
 
         if VERSION.encode() not in run("--version"):
             raise SystemExit("Version mismatch")
+        # Query the final PE through the Windows API used by Explorer and
+        # Open With. Checking the UTF-8 source alone misses RC misdecoding.
+        metadata = subprocess.check_output(
+            ["powershell.exe", "-NoProfile", "-NonInteractive", "-Command",
+             "[Console]::OutputEncoding=[Text.Encoding]::UTF8;"
+             "$v=(Get-Item -LiteralPath '.\\program\\MoaZip.exe').VersionInfo;"
+             "$v.FileDescription;$v.ProductName;$v.FileVersion"],
+            cwd=work, timeout=30).decode("utf-8-sig").splitlines()
+        if metadata != ["모아집", "모아집", VERSION + ".0"]:
+            raise SystemExit(f"Incorrect Windows application metadata: {metadata!r}")
+        print("PASS  Windows Korean file and product names")
         source = work / "input"
         source.mkdir()
         data = b"abc" * 1200000 + os.urandom(1024 * 1024)
@@ -94,6 +106,12 @@ def test_single(output):
         compat = work / "managed" / BINARY
         compat.parent.mkdir()
         shutil.copyfile(ROOT / "src/bin/Release/net48" / BINARY, compat)
+        zip_cases(work, run)
+        egg_cases(work, run)
+        writer_cases(work, run)
+        other_cases(work, run)
+        backup_cases(work, run)
+        image_cases(work, run)
         descriptor_cases(work, run)
         solid_cases(work, run)
 

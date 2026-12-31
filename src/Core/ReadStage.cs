@@ -105,8 +105,7 @@ internal sealed class ReadStage : IDisposable
             if (Directory.Exists(destination) || File.Exists(destination)) continue;
             try
             {
-                if (directory) Directory.Move(source, destination);
-                else File.Move(source, destination);
+                Native.MoveFresh(source, destination, token, directory);
                 moved = !single;
                 return result;
             }

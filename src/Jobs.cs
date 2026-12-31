@@ -120,24 +120,35 @@ public partial class MainWindow
         }
     }
 
-    private Task Browse(string path) => Execute("압축 파일 여는 중", Path.GetFileName(path), async token =>
+    private int nameCodePage;
+
+    private async void NameEncodingChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (refreshing || operation != null || page != Page.Browse || archive == null ||
+            NameEncoding.SelectedItem is not ComboBoxItem { Tag: int selected } || selected == nameCodePage) return;
+        await Browse(archive.FilePath, selected, true);
+        if (nameCodePage != selected) SelectCodePage(NameEncoding, nameCodePage);
+    }
+
+    private Task Browse(string path, int codePage = 0, bool changingEncoding = false) => Execute("압축 파일 여는 중", Path.GetFileName(path), async token =>
     {
         var file = new FileInfo(Native.ExtendedPath(path));
         DateTime modified = file.LastWriteTimeUtc;
         long size = file.Length;
         var opened = await ReadWithPassword(path, token, password =>
         {
-            var info = Archives.Open(path, password, token);
+            var info = Archives.Open(path, password, token, codePage);
             var rows = info.Entries.Where(entry => entry.Path != ".").Select(entry => new FileRow(entry)).ToList();
             return (info, rows, password);
-        });
+        }, changingEncoding);
+        nameCodePage = codePage;
         archive = opened.info;
         archivePassword = opened.password;
         openedAt = modified;
         archiveSize = size;
         members = opened.rows;
         unpackedText = archive.Entries.All(x => x.SizeKnown || x.IsDirectory) ? HumanSize(archive.UnpackedSize) : "크기 알 수 없음";
-        browseTarget = Path.GetDirectoryName(path)!;
+        if (!changingEncoding) browseTarget = Path.GetDirectoryName(path)!;
         Navigate(Page.Browse);
         Feedback("항목을 선택하면 필요한 파일만 풀 수 있습니다.");
     });
@@ -151,7 +162,7 @@ public partial class MainWindow
         await Execute("미리 보기", item.Name, async token =>
         {
             if (item.Bytes > limit) throw new IOException($"미리 보기는 {HumanSize(limit)} 이하의 파일을 지원합니다.");
-            var data = await ReadWithPassword(path, token, p => Archives.Preview(path, item.Member!.Index, p, limit, token), true);
+            var data = await ReadWithPassword(path, token, p => Archives.Preview(path, item.Member!.Index, p, limit, token, nameCodePage), true);
             DisplayPreview(item.Name, data, image);
         });
     }
@@ -181,12 +192,13 @@ public partial class MainWindow
         if (!dest.EndsWith(Extension, StringComparison.OrdinalIgnoreCase))
         {
             string old = Path.GetExtension(dest).ToLowerInvariant();
-            Destination.Text = dest = old is ".7z" or ".zip" or ".moa" ? Path.ChangeExtension(dest, Extension) : dest + Extension;
+            Destination.Text = dest = old is ".7z" or ".zip" or ".moa" or ".egg" ? Path.ChangeExtension(dest, Extension) : dest + Extension;
         }
         string[] sources = packFiles.Select(x => x.FullName).ToArray();
         var level = (PackLevel)Level.SelectedIndex;
         long split = Convert.ToInt64(((ComboBoxItem)Volumes.SelectedItem).Tag) * 1024 * 1024;
         string? password = null;
+        bool zipParts = split > 0 && Extension == ".zip" && ZipVolumeStyle.SelectedIndex == 0;
         if (Encrypt.IsChecked == true)
         {
             password = AskPassword(Path.GetFileName(dest), true, Extension == ".zip"
@@ -197,7 +209,7 @@ public partial class MainWindow
         return Execute("압축 중", Path.GetFileName(dest), async token =>
         {
             var reporter = Reporter(token);
-            string result = await Task.Run(() => Archives.Pack(sources, dest, level, password, reporter, token, split), token);
+            string result = await Task.Run(() => Archives.Pack(sources, dest, level, password, reporter, token, split, zipParts), token);
             Completed("압축", result, result);
             Destination.Text = AvailableName(Path.Combine(Path.GetDirectoryName(dest)!, Path.GetFileNameWithoutExtension(dest)), Extension);
         });
@@ -236,7 +248,7 @@ public partial class MainWindow
         return Execute("압축 푸는 중", Path.GetFileName(path), async token =>
         {
             var reporter = Reporter(token);
-            string result = await ReadWithPassword(path, token, p => Archives.Extract(path, folder, indexes, smart, p, reporter, token, tar), true);
+            string result = await ReadWithPassword(path, token, p => Archives.Extract(path, folder, indexes, smart, p, reporter, token, tar, nameCodePage), true);
             Completed("압축 풀기", path, result);
         });
     }
@@ -275,12 +287,14 @@ public partial class MainWindow
                 var reporter = Reporter(token);
                 try
                 {
+                    bool viewing = test && page == Page.Browse && path == archive?.FilePath;
+                    int codePage = viewing ? nameCodePage : 0;
                     var result = await ReadWithPassword(path, token, password =>
                     {
                         if (!test) return Archives.Extract(path, folder, null, smart, password, reporter, token, tar);
-                        Archives.Test(path, password, reporter, token);
+                        Archives.Test(path, password, reporter, token, codePage);
                         return path;
-                    }, test && page == Page.Browse && path == archive?.FilePath);
+                    }, viewing);
                     if (test)
                     {
                         string message = "검사 완료    " + label + "에서 손상이 발견되지 않았습니다.";

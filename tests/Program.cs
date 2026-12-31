@@ -11,7 +11,7 @@ using static System.IO.Path;
 namespace MoaZip.Tests;
 
 // Each case has a fresh temporary directory. Never create fixtures in the source tree.
-internal static class Program
+internal static partial class Program
 {
     private static readonly byte[] Payload = Encoding.UTF8.GetBytes("한글 이름과 내용 ✨\r\n다음 줄\0");
 
@@ -44,6 +44,10 @@ internal static class Program
             Run("numbered volumes " + ext + ".001", dir => SplitVolumes(dir, ext));
             Run("split writer and rollback " + ext, dir => WriteVolumes(dir, ext));
         }
+        Run("EGG mixed roots, Unicode, empty folders, preview, selection", dir => RoundTrip(dir, ".egg"));
+        Run("EGG volume hopping, cancellation and selection", dir => Span(dir, ".egg"));
+        Run("ZIP volume hopping, cancellation and selection", dir => Span(dir, ".zip"));
+        Run("Encrypted ZIP volume hopping, cancellation and selection", dir => Span(dir, ".zip", "roundtrip-test!"));
         foreach (PackLevel level in Enum.GetValues(typeof(PackLevel)))
             Run("MOA mixed data and selection " + level, dir => EngineRoundTrip(dir, ".moa", level));
         Run("7z Turbo mixed data and selection", dir => EngineRoundTrip(dir, ".7z", PackLevel.Turbo));
@@ -67,6 +71,8 @@ internal static class Program
         Run("locked input, rollback, self-inclusion", PackRollback);
         Run("long Windows paths", LongPaths);
         Run("legacy Korean ZIP filenames", LegacyKorean);
+        Run("Korean ZIP, EGG and ALZ passwords, UTF-8 and CP949, authentication and rollback", KoreanPasswords);
+        Run("AES Crypt v2 and incorrect password rollback", AesCrypt);
         Run("cancellation and cleanup", Cancelled);
         Run("cancel between files", dir => CancelDuringExtract(dir, false));
         Run("cancel while writing one file", dir => CancelDuringExtract(dir, true));
@@ -525,6 +531,54 @@ internal static class Program
         Require(File.ReadAllBytes(result).SequenceEqual(payload), "Reassembled contents differ");
     }
 
+    private static void Span(string dir, string extension, string? password = null)
+    {
+        const int chunk = 65536;
+        var payload = new byte[16 * chunk + 123];
+        new Random(27).NextBytes(payload);
+        string first = Write(dir, "문서 📁.txt"), middle = Combine(dir, "다중 조각.bin"), tail = Write(dir, "마지막.txt");
+        File.WriteAllBytes(middle, payload);
+        string[] inputs = { first, middle, tail };
+        string target = Directory.CreateDirectory(Combine(dir, "결과")).FullName;
+        string path = Combine(target, "부분 압축" + extension);
+        bool zip = extension == ".zip";
+        string Part(int index) => ChangeExtension(path, zip ? ".z" + index.ToString("D2") : $".vol{index}.egg");
+        using (var stop = new CancellationTokenSource())
+            Expect<OperationCanceledException>(() => Archives.Pack(inputs, path, PackLevel.Normal, password,
+                new CancelAfterStart(stop), stop.Token, chunk, zip));
+        Empty(target);
+        string created = Archives.Pack(inputs, path, PackLevel.Normal, password, null, default, chunk, zip);
+        Require(created == (zip ? path : Part(1)), "Entry point for a spanned archive");
+        string[] parts = Directory.GetFiles(target);
+        Require(parts.Length == 17 && parts.All(f => new FileInfo(f).Length <= chunk), "Part capacity");
+        var output = Directory.CreateDirectory(Combine(dir, "풀기")).FullName;
+        if (password != null)
+        {
+            Expect<PasswordRequiredException>(() => Archives.Test(Part(2), "wrong", null, default));
+            Expect<PasswordRequiredException>(() => Archives.Extract(Part(10), output, null, true, null, null, default));
+            Empty(output);
+        }
+        Archives.Test(Part(1), password, null, default);
+        var archive = Archives.Open(Part(10), password, default);
+        Require(archive.Entries.Count == 3 && archive.UnpackedSize == payload.Length + 2 * Payload.Length,
+            "List middle part");
+        var end = archive.Entries.Single(item => item.Name == GetFileName(tail));
+        Require(Archives.Preview(Part(2), end.Index, password, Payload.Length, default).SequenceEqual(Payload),
+            "Preview from a different part");
+        CheckFile(Archives.Extract(Part(10), output, new[] { end.Index }, true, password, null, default));
+        Require(Directory.GetFiles(output).Single() == Combine(output, GetFileName(tail)), "Selected extraction");
+        File.Delete(Combine(output, GetFileName(tail)));
+        using (var stop = new CancellationTokenSource())
+            Expect<OperationCanceledException>(() => Archives.Extract(Part(10), output, null, true, password,
+                new CancelAfterStart(stop), stop.Token));
+        Empty(output);
+        string folder = Archives.Extract(Part(2), output, null, true, password, null, default);
+        Require(folder == Combine(output, "부분 압축") &&
+            File.ReadAllBytes(Combine(folder, GetFileName(middle))).SequenceEqual(payload), "Reassembled payload and name");
+        foreach (var part in parts) File.Delete(part);
+        Empty(target);
+    }
+
     // One USTAR header, one padded data block and two end blocks. Compute the
     // checksum as if its field contained eight spaces, per the USTAR format.
     private static byte[] BuildTar()
@@ -605,6 +659,33 @@ internal static class Program
         var path = Archives.Pack(new[] { source }, Combine(dir, "long.7z"), PackLevel.Fast, null, null, default);
         var result = Archives.Extract(path, Combine(dir, "out"), null, true, null, null, default);
         CheckFile(Combine(Extended(result), nested, "내용.txt"));
+    }
+
+    private static void AesCrypt(string dir)
+    {
+        // Independent pyAesCrypt 6.1.1 fixture, UTF-16LE password and UTF-8 content.
+        var bytes = Convert.FromBase64String(
+            "QUVTAgAAG0NSRUFURURfQlkAcHlBZXNDcnlwdCA2LjEuMQCAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA" +
+            "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA" +
+            "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAMwcO1R7TTrXpOZbaTUbzB0ug0G0hF5UbtOb4FofGwUn" +
+            "qnvbeB3Kg+vs/dVW0uUCnC+imd5vyvfWRoaAANvcgyxyR07hWbrzYwK3ezhZ0zfz28+bf1YLzmFODGyA4sPMrPBN" +
+            "fvsNXsoGmT71skUeMpkJ/Df0VLa2Swo3ipnm51yqp3XUhlu4Ky7hCsRrJR3I1bU=");
+        const string password = "서울!2026";
+        string path = Combine(dir, "문서.txt.aes");
+        string output = Directory.CreateDirectory(Combine(dir, "out")).FullName;
+        File.WriteAllBytes(path, bytes);
+        var entry = Archives.Open(path, null, default).Entries.Single();
+        Require(entry.Encrypted && entry.Name == "문서.txt", "Encrypted filename");
+        Expect<PasswordRequiredException>(() => Archives.Extract(path, output, null, true, "wrong", null, default));
+        Empty(output);
+        Archives.Test(path, password, null, default);
+        string result = Archives.Extract(path, output, null, true, password, null, default);
+        Require(File.ReadAllText(result) == "검사 ok", "Decrypted contents");
+        File.Delete(result);
+        bytes[bytes.Length - 1] ^= 1;
+        File.WriteAllBytes(path, bytes);
+        Expect<PasswordRequiredException>(() => Archives.Extract(path, output, null, true, password, null, default));
+        Empty(output);
     }
 
     private static void LegacyKorean(string dir)

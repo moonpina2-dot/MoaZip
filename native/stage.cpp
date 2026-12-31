@@ -9,6 +9,22 @@ bool directory(const wstring& path) {
     return attr != INVALID_FILE_ATTRIBUTES && (attr & FILE_ATTRIBUTE_DIRECTORY);
 }
 
+bool move_fresh(const wstring& from, const wstring& to, const Job& job) {
+    for (int retry = 0;; ++retry) {
+        job.check();
+        if (MoveFileW(from.c_str(), to.c_str())) return true;
+        auto error = GetLastError();
+        if (retry == 9 || (error != ERROR_ACCESS_DENIED && error != ERROR_SHARING_VIOLATION &&
+                           error != ERROR_LOCK_VIOLATION))
+            return false;
+        if (GetFileAttributesW(to.c_str()) != INVALID_FILE_ATTRIBUTES) {
+            SetLastError(ERROR_ALREADY_EXISTS);
+            return false;
+        }
+        Sleep(15u << std::min(retry, 3));
+    }
+}
+
 void ensure_folder(const wstring& dest) {
     if (directory(extended(dest))) return;
     vector<wstring> needed;
@@ -89,8 +105,8 @@ Stage::~Stage() {
     RemoveDirectoryW(temp.c_str());
 }
 
-void Stage::publish(const wstring& target) {
-    if (!MoveFileW(temp.c_str(), target.c_str())) io_error(target);
+void Stage::publish(const wstring& target, const Job& job) {
+    if (!move_fresh(temp, target, job)) io_error(target);
     moved = true;
 }
 
@@ -174,7 +190,7 @@ wstring Stage::extract(const Archive& a, const wstring& source, const Job& job) 
         auto result = folder + (folder.back() == L'\\' ? L"" : L"\\") + numbered(name, i, isDir);
         auto dest = extended(result);
         if (GetFileAttributesW(dest.c_str()) != INVALID_FILE_ATTRIBUTES) continue;
-        if (MoveFileW(from.c_str(), dest.c_str())) {
+        if (move_fresh(from, dest, job)) {
             moved = true;
             if (single) RemoveDirectoryW(temp.c_str());
             return result;

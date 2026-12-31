@@ -36,7 +36,7 @@ public partial class MainWindow : Window
     private string? lastOutput;
     private bool refreshing, closeAfterCancel;
     private CancellationTokenSource? operation;
-    private string Extension => Format.SelectedIndex switch { 1 => ".7z", 2 => ".moa", _ => ".zip" };
+    private string Extension => Format.SelectedIndex switch { 1 => ".7z", 2 => ".moa", 3 => ".egg", _ => ".zip" };
 
     public MainWindow()
     {
@@ -108,6 +108,14 @@ public partial class MainWindow : Window
         }
         if (work)
         {
+            bool canDecode = browse && archive!.Format is "ZIP" or "ALZ" or "EGG" or "TAR" or "RAR"
+                or "ARC" or "ARJ" or "ACE" or "BH" or "UU" or "UUE" or "XXE" or "GZIP" or "PMA" or "PEA" or "ZPAQ" or "CHM";
+            NameEncoding.Visibility = VisibleWhen(canDecode);
+            if (canDecode)
+            {
+                if (NameEncoding.Items.Count == 0) AddEncodings(NameEncoding, false);
+                SelectCodePage(NameEncoding, nameCodePage);
+            }
             ArchiveTools.Visibility = FindBox.Visibility = ViewTools.Visibility = VisibleWhen(browse);
             AddTools.Visibility = EditTools.Visibility = VisibleWhen(!browse);
             AddDirectory.Visibility = PackOptions.Visibility = VisibleWhen(pack);
@@ -130,6 +138,7 @@ public partial class MainWindow : Window
     private void UpdateWork()
     {
         if (refreshing || page is Page.Home or Page.History) return;
+        ZipVolumeStyle.Visibility = VisibleWhen(page == Page.Pack && Extension == ".zip" && Volumes.SelectedIndex > 0);
         int count = Files.Items.Count, selected = Files.SelectedItems.Count;
         EmptyList.Visibility = VisibleWhen(count == 0);
         EmptyHint.Text = page switch
@@ -194,6 +203,8 @@ public partial class MainWindow : Window
 
     private string PackHint() => Extension switch
     {
+        ".egg" => "EGG로 저장합니다. 분할하면 .vol1.egg부터 시작합니다.",
+        ".zip" when Volumes.SelectedIndex > 0 => "위에서 ZIP 분할 방식을 선택하세요.",
         ".moa" when Level.SelectedIndex == (int)PackLevel.Maximum => "모아집 전용  ·  같은 데이터는 한 번만 저장합니다.",
         ".moa" => "모아집 전용  ·  암호가 필요하면 7Z를 선택하세요.",
         ".7z" when Level.SelectedIndex == (int)PackLevel.Turbo => "7-Zip 호환  ·  압축 속도를 우선합니다.",
@@ -205,9 +216,10 @@ public partial class MainWindow : Window
     private void SetPackOptions(bool newFormat)
     {
         bool encrypted = Encrypt.IsChecked == true;
-        bool turbo = Extension != ".zip" && !encrypted;
+        bool turbo = (Extension is ".7z" or ".moa") && !encrypted;
         MoaOption.IsEnabled = !encrypted;
-        Encrypt.IsEnabled = Extension != ".moa";
+        EggOption.IsEnabled = !encrypted;
+        Encrypt.IsEnabled = Extension is ".zip" or ".7z";
         TurboOption.Visibility = VisibleWhen(turbo);
         TurboOption.IsEnabled = turbo;
         if (newFormat && turbo) Level.SelectedIndex = (int)PackLevel.Turbo;
@@ -241,7 +253,7 @@ public partial class MainWindow : Window
             var picker = new SaveFileDialog
             {
                 Title = "새 압축 파일 저장", AddExtension = true,
-                Filter = "ZIP 파일|*.zip|7Z 파일|*.7z" + (Encrypt.IsChecked == true ? "" : "|MOA 파일|*.moa"),
+                Filter = "ZIP 파일|*.zip|7Z 파일|*.7z" + (Encrypt.IsChecked == true ? "" : "|MOA 파일|*.moa|EGG 파일|*.egg"),
                 FileName = Path.GetFileName(packTarget), FilterIndex = Format.SelectedIndex + 1, OverwritePrompt = false,
                 InitialDirectory = string.IsNullOrWhiteSpace(packTarget) ? "" : Path.GetDirectoryName(packTarget)
             };
@@ -277,8 +289,9 @@ public partial class MainWindow : Window
     {
         if (mode == Page.Batch) paths = GroupVolumes(paths);
         var list = mode == Page.Pack ? packFiles : batchFiles;
-        var existing = new HashSet<string>(list.Select(x => x.FullName), StringComparer.OrdinalIgnoreCase);
-        var items = paths.Select(p => Path.GetFullPath(p)).Where(existing.Add).Select(p => new FileRow(p)).ToList();
+        string Key(string path) => mode == Page.Batch ? VolumeNames.First(path) : path;
+        var existing = new HashSet<string>(list.Select(x => Key(x.FullName)), StringComparer.OrdinalIgnoreCase);
+        var items = paths.Select(Path.GetFullPath).Where(p => existing.Add(Key(p))).Select(p => new FileRow(p)).ToList();
         if (mode == Page.Batch && items.Any(x => x.DirectoryItem)) throw new IOException("폴더 대신 압축 파일을 선택해 주세요.");
         if (items.Count > 0)
         {
@@ -295,17 +308,12 @@ public partial class MainWindow : Window
         Navigate(mode);
     }
 
-    // Dragging all parts together should open one archive. Explicit packing keeps every part.
-    private static string[] GroupVolumes(IEnumerable<string> paths)
+    // Keep the actual input path. Opening a stray .z02 must never silently
+    // open an unrelated ordinary .zip that happens to have the same stem.
+    internal static string[] GroupVolumes(IEnumerable<string> paths)
     {
-        static string First(string path)
-        {
-            string suffix = Path.GetExtension(path);
-            if (suffix.Length < 4 || !suffix.Skip(1).All(c => c is >= '0' and <= '9')) return path;
-            string first = Path.ChangeExtension(path, ".001");
-            return ReadVolumes.IsSplit(first) && File.Exists(first) ? first : path;
-        }
-        return paths.Select(First).Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
+        return paths.GroupBy(VolumeNames.First, StringComparer.OrdinalIgnoreCase)
+            .Select(set => set.OrderByDescending(VolumeNames.Ordinal).First()).ToArray();
     }
     private void Remove(object sender, RoutedEventArgs e)
     {
@@ -372,7 +380,12 @@ public partial class MainWindow : Window
         {
             string[] paths = args.Skip(action == "" ? 0 : 1).Select(Path.GetFullPath).ToArray();
             if (paths.Length == 0) return;
-            if (action != "--pack") paths = GroupVolumes(paths);
+            if (action == "--pack" || (action == "" && paths.Any(f => !Desktop.IsArchive(f) || Directory.Exists(f))))
+            {
+                AddInputs(Page.Pack, paths);
+                return;
+            }
+            paths = GroupVolumes(paths);
             if (action == "--test") { await BatchJob(paths, true); return; }
             if (action == "--extract")
             {
@@ -380,9 +393,7 @@ public partial class MainWindow : Window
                 await BatchJob(paths, false);
                 return;
             }
-            if (action == "--pack" || (action == "" && paths.Any(f => !Desktop.IsArchive(f) || Directory.Exists(f))))
-                AddInputs(Page.Pack, paths);
-            else if (paths.Length == 1) await Browse(paths[0]);
+            if (paths.Length == 1) await Browse(paths[0]);
             else AddInputs(Page.Batch, paths);
         }
         catch (Exception ex) { ShowError(ex); }

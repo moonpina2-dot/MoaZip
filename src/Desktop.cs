@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
+using System.Globalization;
 using System.Linq;
 using System.Runtime.InteropServices;
 using System.Windows;
@@ -12,14 +13,34 @@ namespace MoaZip;
 
 internal static class Desktop
 {
-    private static readonly string[] Formats = "moa zip 7z 001 rar tar gz gzip tgz xz txz bz2 bzip2 tbz tbz2 zst zstd tzst lzma lz tlz z jar apk war cbz cbr xpi epub zipx".Split(' ')
-        .Concat(Core.WindowsArchive.Extensions).ToArray();
+    // Windows registers literal extensions. Keep the picker, Explorer
+    // verbs and capabilities in sync. Higher numbered volumes still open
+    // through pattern matching when dropped or explicitly selected.
+    private static readonly string[] Formats = (
+        "zip z01 z02 egg alz 7z moa rar 001 002 a00 r00 tar gz gzip tgz xz txz bz2 bz bzip2 tbz tbz2 " +
+        "zst zstd tzst lzma lz tlz z taz lz4 tlz4 br tbr arc arj ace bh aes uu uue xxe " +
+        "wim esd iso udf chm jar apk war cbz cbr xpi epub zipx pma pea zpaq").Split(' ')
+        .Concat(Core.WindowsArchive.Extensions)
+        .Concat(Enumerable.Range(1, 99).Select(i => "zx" + i.ToString("D2", CultureInfo.InvariantCulture)))
+        .Concat(Enumerable.Range(3, 97).Select(i => "z" + i.ToString("D2", CultureInfo.InvariantCulture)))
+        .Concat(Enumerable.Range(3, 97).Select(i => i.ToString("D3", CultureInfo.InvariantCulture)))
+        .Concat(Enumerable.Range(1, 99).Select(i => "a" + i.ToString("D2", CultureInfo.InvariantCulture)))
+        .Concat(Enumerable.Range(0, 100).Select(i => "c" + i.ToString("D2", CultureInfo.InvariantCulture)))
+        .Concat(Enumerable.Range(1, 99).Select(i => "r" + i.ToString("D2", CultureInfo.InvariantCulture)))
+        .Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
     private static readonly HashSet<string> ArchiveExtensions = new(Formats.Select(x => "." + x), StringComparer.OrdinalIgnoreCase);
     internal static readonly string[] RetiredExtensions = ".cab .iso .udf .wim .ar .arj .cpio .lzh .lha .xar .rpm .chm .deb"
         .Split(' ').Where(ext => !ArchiveExtensions.Contains(ext)).ToArray();
     internal static IReadOnlyCollection<string> Extensions => ArchiveExtensions;
-    public static bool IsArchive(string path) => ArchiveExtensions.Contains(Path.GetExtension(path));
-    internal static string Filter => $"압축 파일|{string.Join(";", Formats.Select(f => "*." + f))}|모든 파일|*.*";
+    internal static bool CanAssociate(string extension) =>
+        ArchiveExtensions.Contains(extension) || Core.VolumeNames.VolumeExtension(extension);
+    public static bool IsArchive(string path) =>
+        ArchiveExtensions.Contains(Path.GetExtension(path)) || Core.VolumeNames.IsPart(path);
+    // Windows' picker accepts wildcards but no character classes. Start
+    // each high-numbered numeric pattern with a digit to avoid "* .???".
+    internal static string Filter { get; } = "압축 파일|" + string.Join(";", Formats.Select(f => "*." + f)
+        .Concat(new[] { "*.z???*", "*.zx???*", "*.c1??", "*.c2??" })
+        .Concat("0123456789".Select(digit => "*." + digit + "??*"))) + "|모든 파일|*.*";
 
     public static void Reveal(string? path)
     {
@@ -95,9 +116,8 @@ internal static class Desktop
     {
         yield return (@"*\shell\MoaZip.Pack", "모아집으로 압축하기", "--pack");
         yield return (@"Directory\shell\MoaZip.Pack", "모아집으로 압축하기", "--pack");
-        foreach (var ext in new[] { "moa", "zip", "7z", "rar", "tar", "gz", "bz2", "xz", "zst", "tgz", "iso", "cab" })
+        foreach (var ext in Formats)
         {
-            if (!ArchiveExtensions.Contains("." + ext)) continue;
             string shell = $@"SystemFileAssociations\.{ext}\shell\MoaZip.";
             yield return (shell + "Open", "모아집으로 열기", "--open");
             yield return (shell + "Extract", "모아집으로 바로 풀기", "--extract");

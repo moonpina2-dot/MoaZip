@@ -39,7 +39,7 @@ internal static class Accelerated
 
     private static readonly Run? Execute = Lookup<Run>("MoaArchive");
     private static readonly Resource? Unpack = Lookup<Resource>("MoaResource");
-    private static T? Lookup<T>(string name) where T : Delegate
+    internal static T? Lookup<T>(string name) where T : Delegate
     {
         var address = GetProcAddress(GetModuleHandleW(null), name);
         return address == IntPtr.Zero ? null : Marshal.GetDelegateForFunctionPointer<T>(address);

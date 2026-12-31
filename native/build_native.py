@@ -123,7 +123,12 @@ BEGIN
 END
 '''
     (out / "app.rc").write_text(rc, encoding="utf8")
-    subprocess.run([windres, "-i", "app.rc", "-O", "coff", "-o", "app.res"], cwd=out, check=True)
+    # The preprocessor may discard #pragma code_page before the RC parser
+    # sees it. Specify the encoding at the resource compiler boundary too.
+    subprocess.run([windres, "--codepage=65001", "-i", "app.rc", "-O", "coff", "-o", "app.res"],
+                   cwd=out, check=True)
+    if (out / "app.res").read_bytes().count("모아집".encode("utf-16le")) < 2:
+        raise RuntimeError("The Korean product name or file description is missing from VERSIONINFO")
     return out / "app.res"
 
 
@@ -147,6 +152,22 @@ def chunk_encoder(deflate, out):
     return sha256(src.encode()).digest()
 
 
+def zpaq_decoder(source, out):
+    """Keep ZPAQL interpreted, bounded and interruptible even within a VM loop."""
+    src = (source / "libzpaq.cpp").read_text(encoding="utf8")
+    loop = "while (execute()) ;"
+    if src.count(loop) != 1:
+        raise RuntimeError("Unexpected libzpaq interpreter")
+    src = 'extern "C" void MoaZpaqPoll(unsigned);\n' + src.replace(loop, """
+    for (unsigned op = 1; execute(); ++op) {
+        if ((op & 0xfffff) == 0) MoaZpaqPoll(op);
+    }
+    """)
+    path = out / "zpaq_reader.cpp"
+    path.write_text(src, encoding="utf8")
+    return path
+
+
 def build_native(managed, version, name="MoaZip.exe", codecs=()):
     compiler = package(LLVM_FILE, LLVM_URL, LLVM_SHA) / "bin"
     deflate = package("libdeflate-1.27.tar.gz", "https://codeload.github.com/ebiggers/libdeflate/tar.gz/refs/tags/v1.27",
@@ -155,6 +176,17 @@ def build_native(managed, version, name="MoaZip.exe", codecs=()):
                    "289bb207935e5b4f241239f9832e665fa6b9636c3f87f479e125371e13842b8e")
     xz = package("xz-5.8.5.tar.gz", "https://codeload.github.com/tukaani-project/xz/tar.gz/refs/tags/v5.8.5",
                  "bb8cd43164df8cc54ed3359a66a78e8805a1fed0d40c7bac04ba89fac837c4f1")
+    lhasa = package("lhasa-75ed8355.tar.gz",
+                    "https://codeload.github.com/fragglet/lhasa/tar.gz/75ed83559f23e9538e0045c62f53f77ab03d03d6",
+                    "0a960feecfe5a3ebdcf48636bc36fd564ea3455139f4b795925cbb0864ca0bba")
+    rhash = package("rhash-1.4.6.tar.gz", "https://codeload.github.com/rhash/RHash/tar.gz/refs/tags/v1.4.6",
+                    "9f6019cfeeae8ace7067ad22da4e4f857bb2cfa6c2deaa2258f55b2227ec937a")
+    zpaq = package("zpaq-9ab539f6.tar.gz",
+                   "https://codeload.github.com/zpaq/zpaq/tar.gz/9ab539f644e364f0d92e2918b90ce2534c75653f",
+                   "1a1cc79bc782c907b1fc2d24ba4500181d9af69539b37f27c297a566abc3b56c")
+    mspack = package("libmspack-4df0e3d2.tar.gz",
+                     "https://codeload.github.com/kyz/libmspack/tar.gz/4df0e3d2ba6557ff54574a7182888f8546815315",
+                     "f942686d4db52184933169820456770edf73c12fbf6df92f178a6737dd12f8ec") / "libmspack"
     lzma = xz / "src/liblzma"
     out = CACHE / "obj"
     out.mkdir(exist_ok=True)
@@ -179,6 +211,20 @@ def build_native(managed, version, name="MoaZip.exe", codecs=()):
         "lzma/lzma_encoder_optimum_fast", "lzma/lzma_encoder_optimum_normal", "rangecoder/price_table")]
     xz_sources.append(NATIVE / "lzma_fields.c")
     sources.extend(xz_sources)
+    lha_sources = [lhasa / "lib" / (unit + ".c") for unit in (
+        "lha_decoder", "crc16", "null_decoder", "lh1_decoder", "lh5_decoder", "lh6_decoder", "lh7_decoder",
+        "lhx_decoder", "lk7_decoder", "lz5_decoder", "lzs_decoder", "pm1_decoder", "pm2_decoder")]
+    lha_sources.append(NATIVE / "pma.c")
+    sources.extend(lha_sources)
+    hash_sources = [rhash / "librhash" / (unit + ".c") for unit in (
+        "byte_order", "blake2s", "blake2b", "sha3", "whirlpool", "whirlpool_sbox")]
+    hash_sources.append(NATIVE / "pea.c")
+    sources.extend(hash_sources)
+    chm_sources = [mspack / "mspack" / (unit + ".c") for unit in ("chmd", "lzxd", "system")]
+    chm_sources.append(NATIVE / "chm.c")
+    sources.extend(chm_sources)
+    zpaq_src = zpaq_decoder(zpaq, out)
+    sources.append(zpaq_src)
     adapted = chunk_encoder(deflate, out)
     sources.append(NATIVE / "records.c")
     sources.extend(sorted(NATIVE.glob("*.cpp")))
@@ -189,6 +235,12 @@ def build_native(managed, version, name="MoaZip.exe", codecs=()):
         args = [str(cxx if cpp else c), *common, "-c", str(source)]
         if source.name == "records.c":
             args.extend(["-I" + str(out), "-I" + str(deflate / "lib")])
+        if source in chm_sources:
+            args.extend(["-I" + str(mspack / "mspack"), "-D_FILE_OFFSET_BITS=64", "-DSIZEOF_OFF_T=8"])
+        if source in lha_sources:
+            args.append("-I" + str(lhasa / "lib"))
+        if source in hash_sources:
+            args.append("-I" + str(rhash / "librhash"))
         if source in xz_sources or source.name == "solid.cpp":
             args.extend(["-DLZMA_API_STATIC", "-I" + str(lzma / "api")])
         if source in xz_sources:
@@ -199,7 +251,11 @@ def build_native(managed, version, name="MoaZip.exe", codecs=()):
             args.extend("-I" + str(lzma / part) for part in ("common", "lz", "lzma", "rangecoder",
                                                              "check", "simple", "delta"))
         if cpp:
-            args.extend([f'-DMOA_VERSION=L"{version}"', "-std=c++20", "-Wall", "-Wextra", "-Werror"])
+            args.extend([f'-DMOA_VERSION=L"{version}"', "-std=c++20"])
+            if source != zpaq_src:
+                args.extend(["-Wall", "-Wextra", "-Werror"])
+            if source == zpaq_src or source.name == "zpaq.cpp":
+                args.extend(["-DNOJIT", "-isystem", str(zpaq)])
         else:
             args.extend(["-fno-strict-aliasing", "-DZSTD_DISABLE_ASM=1", "-DZSTD_LEGACY_SUPPORT=0"])
         dependencies = headers if cpp else adapted if source.name == "records.c" else b""
@@ -215,7 +271,9 @@ def build_native(managed, version, name="MoaZip.exe", codecs=()):
     zstd_objects = [obj for unit, obj in zip(sources, objects) if unit in zstd_sources]
     packer = bundle(c, out, zstd, zstd_objects, zstd_sources)
     rc = resources(tool("windres"), out, managed, version,
-                   [deflate / "COPYING", zstd / "LICENSE", xz / "COPYING.0BSD"], packer, codecs)
+                   [deflate / "COPYING", zstd / "LICENSE", xz / "COPYING.0BSD", lhasa / "COPYING.md",
+                    rhash / "COPYING", zpaq / "COPYING", mspack / "COPYING.LIB",
+                    ROOT / "docs/acefile.txt"], packer, codecs)
     program = out / name
     # The native CLI can run without loading WPF, COM or the XPRESS codec.
     deferred = ["-Wl,--delayload=" + dll for dll in ("ole32.dll", "oleaut32.dll", "user32.dll", "cabinet.dll")]

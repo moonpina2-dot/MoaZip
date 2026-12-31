@@ -8,28 +8,28 @@ namespace MoaZip.Core;
 
 public static partial class Archives
 {
-    public static ArchiveInfo Open(string path, string? password, CancellationToken token)
+    public static ArchiveInfo Open(string path, string? password, CancellationToken token, int nameCodePage = 0)
     {
-        if (string.IsNullOrEmpty(password) && Accelerated.Open(path, token) is ArchiveInfo info)
+        if (nameCodePage == 0 && string.IsNullOrEmpty(password) && Accelerated.Open(path, token) is ArchiveInfo info)
             return info;
-        using var session = new ReadSession(path, password, token);
+        using var session = new ReadSession(path, password, token, nameCodePage);
         return session.Info;
     }
 
-    public static void Test(string path, string? password, IProgress<JobProgress>? progress, CancellationToken token)
+    public static void Test(string path, string? password, IProgress<JobProgress>? progress, CancellationToken token, int nameCodePage = 0)
     {
-        if (string.IsNullOrEmpty(password) && Accelerated.Try(Accelerated.Operation.Test, path, progress, token) != null)
+        if (nameCodePage == 0 && string.IsNullOrEmpty(password) && Accelerated.Try(Accelerated.Operation.Test, path, progress, token) != null)
             return;
-        using var session = new ReadSession(path, password, token);
+        using var session = new ReadSession(path, password, token, nameCodePage);
         session.Run(null, true, null, progress);
         progress?.Report(new JobProgress(100, Path.GetFileName(path)));
     }
 
-    public static byte[] Preview(string path, int index, string? password, int maxBytes, CancellationToken token)
+    public static byte[] Preview(string path, int index, string? password, int maxBytes, CancellationToken token, int nameCodePage = 0)
     {
-        if (string.IsNullOrEmpty(password) && Accelerated.Preview(path, index, maxBytes, token) is byte[] data)
+        if (nameCodePage == 0 && string.IsNullOrEmpty(password) && Accelerated.Preview(path, index, maxBytes, token) is byte[] data)
             return data;
-        using var session = new ReadSession(path, password, token);
+        using var session = new ReadSession(path, password, token, nameCodePage);
         var entry = session.Info.Entries[index];
         if (entry.IsDirectory) throw new InvalidDataException("폴더는 미리 볼 수 없습니다.");
         if (entry.Size > maxBytes) throw new InvalidDataException("미리 보기 용량을 초과했습니다.");
@@ -55,22 +55,22 @@ public static partial class Archives
     public static bool IsCompressedTar(string path)
     {
         string file = Path.GetFileName(path).ToLowerInvariant();
-        return Path.GetExtension(file) is ".tgz" or ".txz" or ".tbz" or ".tbz2" or ".tzst" or ".tlz" ||
+        return Path.GetExtension(file) is ".tgz" or ".txz" or ".tbz" or ".tbz2" or ".tzst" or ".tlz" or ".tlz4" or ".tbr" or ".taz" ||
             (Path.GetExtension(Path.GetFileNameWithoutExtension(file)) == ".tar" &&
              Path.GetExtension(file) is ".gz" or ".xz" or ".bz2" or ".zst" or ".lzma" or ".lz" or
-                 ".zstd" or ".gzip" or ".bzip2" or ".z");
+                 ".zstd" or ".gzip" or ".bzip2" or ".bz" or ".lz4" or ".br" or ".z");
     }
 
     public static string Extract(string path, string folder, int[]? indexes, bool smart, string? password,
-        IProgress<JobProgress>? progress, CancellationToken token, bool unpackTar)
+        IProgress<JobProgress>? progress, CancellationToken token, bool unpackTar, int nameCodePage = 0)
     {
         token.ThrowIfCancellationRequested();
         var selected = indexes?.Distinct().OrderBy(i => i).ToArray();
         if (selected?.Length == 0) throw new InvalidOperationException("압축을 풀 항목을 선택하세요.");
-        if (string.IsNullOrEmpty(password) && Accelerated.Try(Accelerated.Operation.Extract, path, progress,
+        if (nameCodePage == 0 && string.IsNullOrEmpty(password) && Accelerated.Try(Accelerated.Operation.Extract, path, progress,
             token, folder: folder, smart: smart, selection: selected) is string extracted)
             return extracted;
-        using var session = new ReadSession(path, password, token);
+        using var session = new ReadSession(path, password, token, nameCodePage);
         var info = session.Info;
         var entries = selected == null ? info.Entries : selected.Select(i => info.Entries[i]).ToArray();
         if (entries.Any(e => e.Encrypted) && string.IsNullOrEmpty(password))
@@ -80,7 +80,7 @@ public static partial class Archives
         Directory.CreateDirectory(Native.ExtendedPath(folder));
         using var stage = new ReadStage(folder, info.FilePath, info.UsesMoaEngine ? token : null);
         if (unpackTar && IsCompressedTar(path) && info.Entries.Count == 1 && !entries[0].IsDirectory &&
-            info.Format is "GZIP" or "BZIP2" or "XZ" or "ZSTD" or "LZMA" or "LZIP" or "Z")
+            info.Format is "GZIP" or "BZIP2" or "XZ" or "ZSTD" or "LZMA" or "LZIP" or "LZ4" or "BROTLI" or "Z")
         {
             // Only unwrap one known TAR layer. The random staging directory and the
             // original archive's zone mark apply even if the inner header has a name.
@@ -176,11 +176,10 @@ internal sealed class ReadPaths
 
     public static string DefaultName(string archive, bool container = false)
     {
-        if (ReadVolumes.IsSplit(archive)) archive = Path.GetFileNameWithoutExtension(archive);
-        string name = Path.GetFileNameWithoutExtension(archive);
+        string name = VolumeNames.BaseName(archive);
         if (!ValidName(name)) name = "압축 해제";
         if (container) return name;
         string ext = Path.GetExtension(archive).ToLowerInvariant();
-        return ext is ".tgz" or ".tbz" or ".tbz2" or ".txz" or ".tzst" or ".tlz" ? name + ".tar" : name;
+        return ext is ".tgz" or ".tbz" or ".tbz2" or ".txz" or ".tzst" or ".tlz" or ".tlz4" or ".tbr" or ".taz" ? name + ".tar" : name;
     }
 }
