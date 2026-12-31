@@ -12,8 +12,11 @@ namespace MoaZip;
 
 internal static class Desktop
 {
-    private static readonly string[] Formats = "moa zip 7z 001 rar tar gz tgz xz txz bz2 tbz tbz2 zst tzst cab iso udf lzma jar apk war cbz cbr wim ar arj cpio lzh lha xar rpm z chm deb xpi".Split(' ');
+    private static readonly string[] Formats = "moa zip 7z 001 rar tar gz gzip tgz xz txz bz2 bzip2 tbz tbz2 zst zstd tzst lzma lz tlz z jar apk war cbz cbr xpi epub zipx".Split(' ')
+        .Concat(Core.WindowsArchive.Extensions).ToArray();
     private static readonly HashSet<string> ArchiveExtensions = new(Formats.Select(x => "." + x), StringComparer.OrdinalIgnoreCase);
+    internal static readonly string[] RetiredExtensions = ".cab .iso .udf .wim .ar .arj .cpio .lzh .lha .xar .rpm .chm .deb"
+        .Split(' ').Where(ext => !ArchiveExtensions.Contains(ext)).ToArray();
     internal static IReadOnlyCollection<string> Extensions => ArchiveExtensions;
     public static bool IsArchive(string path) => ArchiveExtensions.Contains(Path.GetExtension(path));
     internal static string Filter => $"압축 파일|{string.Join(";", Formats.Select(f => "*." + f))}|모든 파일|*.*";
@@ -80,13 +83,21 @@ internal static class Desktop
 
     // Only explicit opt-in creates the named per-user verbs. No file association changes.
     private const string Root = @"Software\Classes\";
-    internal static string Executable => typeof(Desktop).Assembly.Location;
+    internal static string Executable
+    {
+        get
+        {
+            using var process = Process.GetCurrentProcess();
+            return process.MainModule!.FileName;
+        }
+    }
     private static IEnumerable<(string Key, string Title, string Arg)> Verbs()
     {
         yield return (@"*\shell\MoaZip.Pack", "모아집으로 압축하기", "--pack");
         yield return (@"Directory\shell\MoaZip.Pack", "모아집으로 압축하기", "--pack");
-        foreach (var ext in new[] { "moa", "zip", "7z", "rar", "tar", "gz", "bz2", "xz", "zst", "cab", "iso", "tgz" })
+        foreach (var ext in new[] { "moa", "zip", "7z", "rar", "tar", "gz", "bz2", "xz", "zst", "tgz", "iso", "cab" })
         {
+            if (!ArchiveExtensions.Contains("." + ext)) continue;
             string shell = $@"SystemFileAssociations\.{ext}\shell\MoaZip.";
             yield return (shell + "Open", "모아집으로 열기", "--open");
             yield return (shell + "Extract", "모아집으로 바로 풀기", "--extract");
@@ -106,15 +117,22 @@ internal static class Desktop
 
     internal static void SetMenu(RegistryKey user, bool enable)
     {
+        string exe = Executable;
+        foreach (var ext in RetiredExtensions)
+        {
+            string shell = Root + $@"SystemFileAssociations\{ext}\shell\MoaZip.";
+            user.DeleteSubKeyTree(shell + "Open", false);
+            user.DeleteSubKeyTree(shell + "Extract", false);
+        }
         foreach (var item in Verbs())
         {
             if (!enable) { user.DeleteSubKeyTree(Root + item.Key, false); continue; }
             using var key = user.CreateSubKey(Root + item.Key);
             key.SetValue("", item.Title);
-            key.SetValue("Icon", $"\"{Executable}\",0");
+            key.SetValue("Icon", $"\"{exe}\",0");
             key.SetValue("MultiSelectModel", "Single");
             using var command = key.CreateSubKey("command");
-            command.SetValue("", $"\"{Executable}\" {item.Arg} \"%1\"");
+            command.SetValue("", $"\"{exe}\" {item.Arg} \"%1\"");
         }
     }
 }

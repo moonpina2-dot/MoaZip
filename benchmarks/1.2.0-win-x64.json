@@ -1,0 +1,247 @@
+{
+  "windows": "Windows-11-10.0.26300-SP0",
+  "python": "3.12.10",
+  "logical_processors": 12,
+  "datasets": {
+    "speed": {
+      "seed": 416273,
+      "source_bytes": 67109619,
+      "source_manifest": {
+        "corpus/billing.jsonl": [
+          8388610,
+          "11f907c642f99e3231961c94dee427beec2afc033bacdef271e32362c7216c6b"
+        ],
+        "corpus/cart.jsonl": [
+          8388822,
+          "0c0a0f4a0fc4ea304ac482789786f563d963d8c6165a4be7b93943bd5f3d53df"
+        ],
+        "corpus/catalog.jsonl": [
+          8388663,
+          "5a232fdb80ff82d18989edfb7e525e6331330f06e1f8b4efbada4a66775eb42c"
+        ],
+        "corpus/inventory.jsonl": [
+          8388748,
+          "5874e6a7bfc3d0bfeb8f01b8102e6f93a4f6c4a7f9d2eea5c7563490c115291a"
+        ],
+        "corpus/orders.jsonl": [
+          8388639,
+          "3f5fcda100d65409b578cd652d151309fe7f5639d1e3858cc8c82337745eae5c"
+        ],
+        "corpus/profile.jsonl": [
+          8388820,
+          "69e1914af280de21261ecab71eb1b305d013a714c0c34254a5d87e345a84a076"
+        ],
+        "corpus/search.jsonl": [
+          8388699,
+          "17238605753451a46c429af261b1c6898c9cfd2019fde1c459e4fb0501867912"
+        ],
+        "corpus/shipping.jsonl": [
+          8388618,
+          "071a0750170ee651e5269dd92f8c0956571408a49cb7a33c36b6803abef6ea96"
+        ]
+      },
+      "trials": 3,
+      "excluded_warmups": 1,
+      "runs": {
+        "7z-default": [
+          {
+            "create_ms": 16172.572,
+            "extract_ms": 506.014,
+            "archive_bytes": 12058875
+          },
+          {
+            "create_ms": 15529.475,
+            "extract_ms": 445.987,
+            "archive_bytes": 12058875
+          },
+          {
+            "create_ms": 15135.843,
+            "extract_ms": 445.281,
+            "archive_bytes": 12058875
+          }
+        ],
+        "7z-mx1": [
+          {
+            "create_ms": 277.701,
+            "extract_ms": 106.315,
+            "archive_bytes": 14037542
+          },
+          {
+            "create_ms": 242.694,
+            "extract_ms": 93.81,
+            "archive_bytes": 14037542
+          },
+          {
+            "create_ms": 236.842,
+            "extract_ms": 98.45,
+            "archive_bytes": 14037542
+          }
+        ],
+        "moa-7z": [
+          {
+            "create_ms": 184.539,
+            "extract_ms": 318.707,
+            "archive_bytes": 16577746
+          },
+          {
+            "create_ms": 176.936,
+            "extract_ms": 289.537,
+            "archive_bytes": 16577746
+          },
+          {
+            "create_ms": 177.657,
+            "extract_ms": 292.641,
+            "archive_bytes": 16577746
+          }
+        ],
+        "moa-turbo": [
+          {
+            "create_ms": 130.903,
+            "extract_ms": 265.064,
+            "archive_bytes": 16288178
+          },
+          {
+            "create_ms": 126.213,
+            "extract_ms": 267.729,
+            "archive_bytes": 16288178
+          },
+          {
+            "create_ms": 125.758,
+            "extract_ms": 264.084,
+            "archive_bytes": 16288178
+          }
+        ],
+        "moa-max": [
+          {
+            "create_ms": 34643.426,
+            "extract_ms": 281.486,
+            "archive_bytes": 10866606
+          },
+          {
+            "create_ms": 34958.16,
+            "extract_ms": 273.207,
+            "archive_bytes": 10866606
+          },
+          {
+            "create_ms": 31748.208,
+            "extract_ms": 272.8,
+            "archive_bytes": 10866606
+          }
+        ]
+      },
+      "medians": {
+        "7z-default": {
+          "create_ms": 15529.475,
+          "extract_ms": 445.987,
+          "archive_bytes": 12058875
+        },
+        "7z-mx1": {
+          "create_ms": 242.694,
+          "extract_ms": 98.45,
+          "archive_bytes": 14037542
+        },
+        "moa-7z": {
+          "create_ms": 177.657,
+          "extract_ms": 292.641,
+          "archive_bytes": 16577746
+        },
+        "moa-turbo": {
+          "create_ms": 126.213,
+          "extract_ms": 265.064,
+          "archive_bytes": 16288178
+        },
+        "moa-max": {
+          "create_ms": 34643.426,
+          "extract_ms": 273.207,
+          "archive_bytes": 10866606
+        }
+      },
+      "verified": "Each extraction matched all file paths, byte lengths and SHA-256 digests."
+    },
+    "size": {
+      "seed": 416273,
+      "source_bytes": 503316480,
+      "source_manifest": {
+        "corpus/snapshot-01.bin": [
+          41943040,
+          "f18c2be6a3c32c44912d2596a4ff72c11db27f4c596277c645903c24df23f533"
+        ],
+        "corpus/snapshot-02.bin": [
+          41943040,
+          "f18c2be6a3c32c44912d2596a4ff72c11db27f4c596277c645903c24df23f533"
+        ],
+        "corpus/snapshot-03.bin": [
+          41943040,
+          "f18c2be6a3c32c44912d2596a4ff72c11db27f4c596277c645903c24df23f533"
+        ],
+        "corpus/snapshot-04.bin": [
+          41943040,
+          "f18c2be6a3c32c44912d2596a4ff72c11db27f4c596277c645903c24df23f533"
+        ],
+        "corpus/snapshot-05.bin": [
+          41943040,
+          "f18c2be6a3c32c44912d2596a4ff72c11db27f4c596277c645903c24df23f533"
+        ],
+        "corpus/snapshot-06.bin": [
+          41943040,
+          "f18c2be6a3c32c44912d2596a4ff72c11db27f4c596277c645903c24df23f533"
+        ],
+        "corpus/snapshot-07.bin": [
+          41943040,
+          "f18c2be6a3c32c44912d2596a4ff72c11db27f4c596277c645903c24df23f533"
+        ],
+        "corpus/snapshot-08.bin": [
+          41943040,
+          "f18c2be6a3c32c44912d2596a4ff72c11db27f4c596277c645903c24df23f533"
+        ],
+        "corpus/snapshot-09.bin": [
+          41943040,
+          "f18c2be6a3c32c44912d2596a4ff72c11db27f4c596277c645903c24df23f533"
+        ],
+        "corpus/snapshot-10.bin": [
+          41943040,
+          "f18c2be6a3c32c44912d2596a4ff72c11db27f4c596277c645903c24df23f533"
+        ],
+        "corpus/snapshot-11.bin": [
+          41943040,
+          "f18c2be6a3c32c44912d2596a4ff72c11db27f4c596277c645903c24df23f533"
+        ],
+        "corpus/snapshot-12.bin": [
+          41943040,
+          "f18c2be6a3c32c44912d2596a4ff72c11db27f4c596277c645903c24df23f533"
+        ]
+      },
+      "trials": 1,
+      "excluded_warmups": 0,
+      "runs": {
+        "7z-default": [
+          {
+            "create_ms": 15324.896,
+            "extract_ms": 433.002,
+            "archive_bytes": 503347864
+          }
+        ],
+        "moa-max": [
+          {
+            "create_ms": 5191.265,
+            "extract_ms": 667.187,
+            "archive_bytes": 41943224
+          }
+        ]
+      },
+      "medians": {
+        "7z-default": {
+          "create_ms": 15324.896,
+          "extract_ms": 433.002,
+          "archive_bytes": 503347864
+        },
+        "moa-max": {
+          "create_ms": 5191.265,
+          "extract_ms": 667.187,
+          "archive_bytes": 41943224
+        }
+      },
+      "verified": "Each extraction matched all file paths, byte lengths and SHA-256 digests."
+    }
+  }
+}

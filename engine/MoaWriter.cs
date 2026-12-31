@@ -9,7 +9,7 @@ using static MoaEngine.MoaCodec;
 
 namespace MoaEngine;
 
-/// <summary>Writes a MOA v1 archive. Level 0 stores raw data. Level 19 also deduplicates blocks.</summary>
+/// <summary>Writes a MOA archive. Level 0 stores raw data. Level 19 also deduplicates blocks.</summary>
 public static class MoaWriter
 {
     private sealed class Block(int size)
@@ -17,7 +17,7 @@ public static class MoaWriter
         internal readonly byte[] Input = new byte[size];
         internal readonly byte[] Output = BufferFor(size);
         internal int Length, Packed;
-        internal uint Crc;
+        internal uint Crc, StoredCrc;
         internal string? Identity;
         internal Task Job = Task.CompletedTask;
         internal string Name = "";
@@ -37,7 +37,7 @@ public static class MoaWriter
         var known = new Dictionary<string, int>(StringComparer.Ordinal);
         var blocks = new List<(int Raw, int Stored, uint Crc)>();
         int lastPercent = -1;
-        output.Write(Magic, 0, Magic.Length);
+        output.Write(level == 1 ? TurboMagic : Magic, 0, Magic.Length);
 
         Block Publish()
         {
@@ -51,6 +51,7 @@ public static class MoaWriter
             else
             {
                 if (block.Identity != null) known.Add(block.Identity, blocks.Count);
+                VerifiedOutput.Expect(output, stored, block.StoredCrc);
                 output.Write(stored == block.Length ? block.Input : block.Output, 0, stored);
             }
             blocks.Add((block.Length, stored, block.Crc));
@@ -90,6 +91,7 @@ public static class MoaWriter
                 token.ThrowIfCancellationRequested();
                 block.Crc = Deflate.Crc32(0, block.Input, block.Length);
                 block.Packed = Encode(block.Input, block.Length, block.Output, level);
+                block.StoredCrc = block.Packed == block.Length ? block.Crc : Deflate.Crc32(0, block.Output, block.Packed);
             }, token);
             pending.Enqueue(block);
         }
@@ -154,7 +156,7 @@ public static class MoaWriter
         writer.Flush();
         int length = checked((int)index.Length);
         byte[] raw = index.GetBuffer(), compressed = BufferFor(length);
-        int packed = Encode(raw, length, compressed, 5);
+        int packed = Encode(raw, length, compressed, level == 1 ? 1 : 5);
         token.ThrowIfCancellationRequested();
         output.Write(packed == length ? raw : compressed, 0, packed);
         using var footer = new BinaryWriter(output, Utf8, true);

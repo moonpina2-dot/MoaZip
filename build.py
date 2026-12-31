@@ -1,4 +1,4 @@
-"""Build portable x64 MoaZip and an independent Moa7z command-line package."""
+"""Build a single Windows executable with desktop and command-line entry points."""
 import argparse
 from contextlib import contextmanager
 import hashlib
@@ -13,14 +13,7 @@ from zipfile import ZipFile, ZIP_DEFLATED
 ROOT = Path(__file__).resolve().parent
 DIST = ROOT / "dist"
 VERSION = ElementTree.parse(ROOT / "src/MoaZip.csproj").findtext(".//Version")
-VENDOR_HASHES = {
-    "7zip/7z.dll": "aa5c209fe2eb088dc13532fa81b0c8e5d3837343a67688c9e5ff00b640e130d2",
-    "libdeflate/libdeflate.dll": "a9b36be23b032c9b462bfa90fc46a34fe4c32617d86ce3a4d777968997913265",
-    "zstd/libzstd.dll": "b6b5dde0f586616b7962ea53e47473e90f22ec800c991b23357593e9410059e0",
-}
-ENGINE = ["MoaEngine.dll", "libdeflate.dll", "libdeflate-License.txt", "libzstd.dll", "zstd-License.txt"]
-CLI = ["Moa7z.exe", "Moa7z.exe.config"]
-GUI = ["MoaZip.exe", "MoaZip.exe.config", "7z.dll", "7-Zip-License.txt"]
+BINARY = "MoaZip.exe"
 
 
 def build(project):
@@ -47,65 +40,65 @@ def test(project, executable):
     output = build(project)
     with windows_folder() as temp:
         folder = temp / "run"
-        shutil.copytree(output, folder)
+        folder.mkdir()
+        for filename in [executable, BINARY]:
+            shutil.copyfile(output / filename, folder / filename)
         subprocess.run([folder / executable], cwd=folder, check=True, timeout=180)
 
 
-def test_independent(cli):
+def test_single(output):
     with windows_folder() as work:
-        for name in ENGINE + CLI:
-            shutil.copyfile(cli / name, work / name)
+        app = work / "program"
+        app.mkdir()
+        exe = app / BINARY
+        shutil.copyfile(output / BINARY, exe)
 
         def run(*args):
-            subprocess.run([work / "Moa7z.exe", *args], cwd=work, check=True, timeout=60, stdout=subprocess.PIPE)
+            return subprocess.run([exe, *args], cwd=work, check=True, timeout=120,
+                                  stdout=subprocess.PIPE, stdin=subprocess.DEVNULL).stdout
 
+        if VERSION.encode() not in run("--version"):
+            raise SystemExit("Version mismatch")
         source = work / "input"
         source.mkdir()
         data = b"abc" * 1200000 + os.urandom(1024 * 1024)
         (source / "test.bin").write_bytes(data)
-        for kind in ("7z", "moa"):
+        for kind, options in [("7z", []), ("moa", []), ("zip", []), ("7z", ["-mx=1"]), ("moa", ["-mx=5"])]:
+            tag = kind + ("-standard" if options else "-default")
             name = "test." + kind
-            run("a", name, "input")
-            run("l", name)
+            run("a", *options, name, "input")
+            if b"test.bin" not in run("l", name):
+                raise SystemExit("Missing entry in file listing")
             run("t", name)
-            run("x", name, "-o" + kind)
-            if (work / kind / "test/input/test.bin").read_bytes() != data:
-                raise SystemExit("Independent CLI data mismatch for " + kind)
-            print("PASS  Moa7z a/l/t/x without 7z.dll - " + kind)
-
-
-def bundle(name, sources, guide):
-    target = DIST / name
-    target.mkdir(parents=True, exist_ok=True)
-    for path in sources:
-        shutil.copyfile(path, target / path.name)
-    text = (ROOT / "docs" / guide).read_text(encoding="utf-8")
-    (target / "Start.txt").write_bytes(text.replace("\n", "\r\n").encode("utf-8-sig"))
-    package = DIST / f"{name}-{VERSION}-win-x64.zip"
-    with ZipFile(package, "w", ZIP_DEFLATED, compresslevel=9) as archive:
-        for filename in [path.name for path in sources] + ["Start.txt"]:
-            archive.write(target / filename, name + "/" + filename)
-    with ZipFile(package) as archive:
-        if archive.testzip() is not None:
-            raise SystemExit("Release ZIP check failed")
-    print(package, hashlib.sha256(package.read_bytes()).hexdigest())
+            run("x", name, "-o" + tag)
+            if (work / tag / "test/input/test.bin").read_bytes() != data:
+                raise SystemExit("Single-file data mismatch for " + tag)
+            (work / name).unlink()
+            print("PASS  Standalone a/l/t/x - " + tag)
+        if list(app.iterdir()) != [exe]:
+            raise SystemExit("Unexpected companion file in application folder")
 
 
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--test", action="store_true", help="Run Windows core, UI and CLI tests (Windows or WSL)")
     args = parser.parse_args()
-    for path, digest in VENDOR_HASHES.items():
-        if hashlib.sha256((ROOT / "vendor" / path).read_bytes()).hexdigest() != digest:
-            raise SystemExit(f"Unexpected vendor/{path}. Check the bundled engine version.")
-    gui, cli = build("src"), build("cli")
+    output = build("src")
     if args.test:
         test("tests", "MoaZip.Tests.exe")
         test("ui-tests", "MoaZip.UI.exe")
-        test_independent(cli)
-    common = [cli / name for name in CLI + ENGINE]
-    bundle("MoaZip", [gui / name for name in GUI] + common, "Start.txt")
-    bundle("Moa7z", common, "CLI.txt")
+        test_single(output)
+    DIST.mkdir(exist_ok=True)
+    exe = DIST / BINARY
+    shutil.copyfile(output / BINARY, exe)
+    package = DIST / f"MoaZip-{VERSION}-win-x64.zip"
+    with ZipFile(package, "w", ZIP_DEFLATED, compresslevel=9) as archive:
+        archive.write(exe, BINARY)
+    with ZipFile(package) as archive:
+        if archive.namelist() != [BINARY] or archive.read(BINARY) != exe.read_bytes():
+            raise SystemExit("Release ZIP check failed")
+    for path in [exe, package]:
+        print(path, hashlib.sha256(path.read_bytes()).hexdigest())
 
 
 if __name__ == "__main__":

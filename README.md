@@ -1,14 +1,11 @@
 # 모아집 (MoaZip)
 
-Windows x64에서 ZIP, 7Z, MOA를 만들고 여러 형식의 압축 파일을 풀 수 있는 한국어 데스크톱 앱입니다. Windows 10·11과 .NET Framework 4.8 이상에서 동작하도록 만들었습니다. 별도 7-Zip 설치 없이 실행할 수 있습니다. 명령줄 도구 Moa7z도 함께 제공합니다.
+**Windows용 압축 프로그램 한 파일**로 ZIP, 7Z, MOA 압축과 복원, 무결성 검사, 목록 보기, 명령줄 작업을 할 수 있습니다. Windows 10·11 x64와 .NET Framework 4.8 이상에서 실행합니다. 별도 압축 프로그램이나 함께 복사할 DLL은 없습니다.
 
-## 바로 실행하기
+**[MoaZip.exe 다운로드](https://github.com/moonpina2-dot/MoaZip/releases/latest/download/MoaZip.exe)** · [ZIP 다운로드](https://github.com/moonpina2-dot/MoaZip/releases/download/v1.2.0/MoaZip-1.2.0-win-x64.zip) · [릴리스 정보](https://github.com/moonpina2-dot/MoaZip/releases/tag/v1.2.0)
 
-**[Windows 64비트용 ZIP 다운로드](https://github.com/moonpina2-dot/MoaZip/releases/download/v1.1.0/MoaZip-1.1.0-win-x64.zip)** · [릴리스 정보](https://github.com/moonpina2-dot/MoaZip/releases/tag/v1.1.0)
-
-1. `MoaZip-1.1.0-win-x64.zip`을 다운로드합니다.
-2. 파일을 오른쪽 클릭하고 **모두 압축 풀기**를 선택합니다.
-3. `MoaZip` 폴더에서 **MoaZip.exe**를 실행합니다. 실행 파일과 함께 들어 있는 DLL과 설정 파일을 같은 폴더에 두세요.
+1. `MoaZip.exe`를 계속 쓸 위치에 저장하고 실행합니다. ZIP을 받았다면 압축을 풀어 실행 파일 하나만 꺼내세요.
+2. 기존 사용자는 창을 닫고 같은 위치의 실행 파일을 교체합니다. 예전 배포판에 딸려 온 압축 도구와 DLL은 필요하지 않습니다.
 
 ![모아집 첫 화면](docs/home.png)
 
@@ -24,15 +21,18 @@ Windows x64에서 ZIP, 7Z, MOA를 만들고 여러 형식의 압축 파일을 �
 | 파일명까지 암호화 | **7Z · 표준 또는 최대 압축** | 암호 설정을 켜면 초고속에서 표준으로 전환합니다. |
 | ZIP으로 공유 | **ZIP · 표준** | ZIP 기본값을 유지합니다. |
 
-MOA는 **모아집 1.1 이상 또는 Moa7z**로 열 수 있는 전용 형식입니다. 7Z 초고속과 MOA는 `7z.dll` 없이 기록·목록·검사·풀기가 가능합니다. 두 형식은 저장하거나 복원한 데이터를 임시 파일에서 다시 읽어 CRC가 일치해야 작업을 완료합니다. [실측 속도와 크기](benchmarks/7z.md) 및 [MOA v1 파일 구조](docs/moa-format.md)를 확인하세요.
+MOA는 모아집 전용 형식입니다. 1.2에서는 1.1의 MOA도 읽습니다. 1.2의 MOA 초고속은 새 v2 형식을 쓰므로 받는 사람도 1.2 이상이 필요합니다. 이전 앱과 공유할 때는 7Z 또는 ZIP을 권장합니다. [성능 측정](benchmarks/7z.md) · [MOA 파일 구조](docs/moa-format.md)
 
 ## Windows 기본 앱 선택
 
-1. 모아집 폴더를 계속 사용할 위치에 둡니다.
-2. 오른쪽 위 **설정 → 등록하고 기본 앱 설정 열기**를 누릅니다.
-3. Windows 설정에서 원하는 확장자(`.zip`, `.7z`, `.moa` 등)를 선택해 **모아집**으로 지정합니다. 기본 앱 전체 화면이 열리면 모아집이나 확장자로 검색하세요.
+오른쪽 위 **설정**에서 다음 두 방법을 사용할 수 있습니다.
 
-모아집은 현재 사용자에게 36개 확장자의 연결 후보를 등록합니다. 최종 선택은 Windows에서 직접 합니다. 폴더를 옮겼다면 새 위치에서 **등록 갱신하고 설정 열기**를 누르세요. 삭제할 때는 Windows에서 다른 기본 앱을 고른 뒤 모아집 설정에서 **등록 해제**를 누릅니다.
+- **반디집으로 열리는 형식** — 현재 반디집으로 열리는 지원 형식만 자동으로 체크합니다. 제외할 항목을 해제한 뒤 **선택한 N개 변경 안내 시작**을 누르세요. 이미 모아집이거나 다른 앱에 연결된 형식은 선택 대상에 포함되지 않습니다.
+- **다른 확장자 선택** — **전체 형식 등록 및 설정**을 누르세요. 등록한 후에는 **전체 N개 형식 설정**으로 표시됩니다.
+
+Windows가 기본 앱을 직접 관리합니다. Windows 설정에서 해당 확장자를 열어 모아집을 선택하고 **기본값 설정**을 누르세요. 모아집은 2초마다 실제 기본 앱을 다시 확인합니다. 지원되는 Windows 설정 화면에서는 다음 확장자의 선택 창을 여는 데 도움을 줍니다. 자동으로 열리지 않으면 표시된 확장자를 직접 누르세요. **항상 위에 표시**를 켜면 변경할 목록과 남은 개수를 보면서 진행할 수 있습니다.
+
+모아집은 현재 사용자에게만 연결 후보로 등록됩니다. 등록만으로 다른 앱의 기본 연결은 바뀌지 않습니다. 폴더를 옮겼다면 **전체 형식 등록 갱신 및 설정**를 누르세요. 삭제할 때는 Windows에서 다른 기본 앱을 고른 뒤 **등록 해제**를 누릅니다. [Microsoft 기본 앱 변경 안내](https://support.microsoft.com/en-us/windows/apps/change-default-apps-in-windows)
 
 ![모아집 설정 화면](docs/settings.png)
 
@@ -64,22 +64,22 @@ MOA는 **모아집 1.1 이상 또는 Moa7z**로 열 수 있는 전용 형식입�
 
 AES-256을 사용하려면 ZIP 또는 7Z에서 암호 설정을 켜세요. MOA에는 암호 기능이 없습니다. ZIP 암호에는 인쇄 가능한 ASCII 문자를 사용하며 파일명은 보입니다. 7Z는 한글 암호를 사용할 수 있고 파일명도 암호화합니다. 분할 크기는 1024 단위이며 ZIP 분할은 7-Zip 방식인 `.zip.001`을 사용합니다.
 
-MOA·ZIP·7Z·RAR·TAR·GZ·XZ·BZ2·ZST·CAB·ISO 등을 읽을 수 있도록 구현했습니다. 기존 압축 파일의 직접 편집, 손상 복구, RAR 생성, ALZ·EGG, 분할 RAR 및 `.z01` 묶음은 지원 대상에서 제외했습니다. 파일 시스템 링크, 윈도우 예약 이름, 상위 폴더 탈출, 중복 경로 및 깊이 512단계를 넘는 항목은 차단합니다. 무결성 검사는 형식에 내장된 검사를 사용하며, 별도 악성코드 검사는 제공하지 않습니다.
+MOA·ZIP·7Z·RAR·TAR·GZ·XZ·BZ2·ZST·LZMA·LZIP 등을 읽습니다. Windows에 해당 기능이 있으면 CAB, ISO 9660, AR, DEB, CPIO, XAR, LHA, LZH, RPM도 표시합니다. Windows 버전과 내부 압축 방식에 따라 지원 범위가 달라집니다. 1.1에서 제공하던 WIM, UDF, ARJ, CHM은 이 버전에서 제외했습니다. 기존 압축 파일의 직접 편집, 손상 복구, RAR 생성, ALZ·EGG, 분할 RAR 및 `.z01` 묶음은 지원 대상에서 제외했습니다. 파일 시스템 링크, 윈도우 예약 이름, 상위 폴더 탈출, 중복 경로 및 깊이 512단계를 넘는 항목은 차단합니다. 무결성 검사는 형식에 내장된 검사를 사용하며, 별도 악성코드 검사는 제공하지 않습니다.
 
 ### 명령줄
 
-전체판의 `Moa7z.exe`는 창을 띄우지 않고 압축과 복원을 수행합니다. [독립 명령줄 패키지](https://github.com/moonpina2-dot/MoaZip/releases/download/v1.1.0/Moa7z-1.1.0-win-x64.zip)는 `7z.dll`을 제외해 가볍게 배포합니다. 이 패키지는 MOA와 모아집 초고속으로 만든 7Z를 지원합니다. 일반 LZMA2·솔리드·암호화 7Z, ZIP과 다른 형식에는 전체판을 사용하세요.
+같은 `MoaZip.exe`로 아래 명령을 실행하면 창을 띄우지 않습니다. Windows PowerShell에서 작업이 끝날 때까지 기다리며 출력을 확인하려면 명령 끝에 `| Out-Host`를 붙이세요.
 
 ```powershell
-.\Moa7z.exe a "공유.7z" "D:\사진"
-.\Moa7z.exe a "백업.moa" "D:\자료"
-.\Moa7z.exe a -mx=9 -v100m "보관.moa" "D:\자료"
-.\Moa7z.exe l "공유.7z"
-.\Moa7z.exe t "보관.moa.001"
-.\Moa7z.exe x "백업.moa" "-oD:\복원"
+.\MoaZip.exe a "공유.7z" "D:\사진"
+.\MoaZip.exe a "백업.moa" "D:\자료"
+.\MoaZip.exe a -mx=9 -v100m "보관.moa" "D:\자료"
+.\MoaZip.exe l "공유.7z"
+.\MoaZip.exe t "보관.moa.001"
+.\MoaZip.exe x "백업.moa" "-oD:\복원"
 ```
 
-`a`는 새 파일을 만들고 `x`는 지정한 위치에 압축 파일 이름으로 새 폴더를 만듭니다. `-mx=0/1/5/9`는 각각 저장만·빠르게·표준·최대 압축입니다. 7Z와 MOA의 초고속은 수준 지정을 생략하거나 `--turbo`를 사용합니다. `-p`는 콘솔에서 암호를 받습니다. 전체 옵션은 `Moa7z --help`로 확인하세요. 7-Zip의 모든 명령을 지원하지는 않습니다.
+`a`는 새 파일을 만들고 `x`는 지정한 위치에 압축 파일 이름으로 새 폴더를 만듭니다. `-mx=0/1/5/9`는 각각 저장만·빠르게·표준·최대 압축입니다. 7Z와 MOA의 초고속은 수준 지정을 생략하거나 `--turbo`를 사용합니다. `-p`는 콘솔에서 암호를 받습니다. 전체 옵션은 `.\MoaZip.exe --help`로 확인하세요. 7-Zip의 모든 명령을 지원하지는 않습니다.
 
 아래 인수는 앱 창을 열어 작업을 시작합니다. 자동 풀기는 현재 경로에 있는 파일을 덮어쓰지 않습니다.
 
@@ -92,7 +92,7 @@ MOA·ZIP·7Z·RAR·TAR·GZ·XZ·BZ2·ZST·CAB·ISO 등을 읽을 수 있도록 �
 
 ## 개발과 검증
 
-.NET 10 SDK와 Python 3를 사용합니다. Windows x64의 PowerShell에서 `python build.py --test`를 실행하거나, Windows 실행 파일을 호출할 수 있는 WSL에서 다음 명령을 실행합니다. 빌드가 끝나면 `dist/MoaZip/`에 실행 파일이, `dist/`에 배포용 ZIP이 생깁니다. Python 없이 앱만 빌드할 때는 `dotnet build src -c Release`를 실행합니다.
+.NET 10 SDK와 Python 3를 사용합니다. Windows x64의 PowerShell에서 `python build.py --test`를 실행하거나, Windows 실행 파일을 호출할 수 있는 WSL에서 다음 명령을 실행합니다. 빌드가 끝나면 `dist/`에 실행 파일과 ZIP이 생깁니다. Python 없이 앱만 빌드할 때는 `dotnet build src -c Release`를 실행합니다.
 
 ```sh
 python3 build.py --test
@@ -102,8 +102,8 @@ python3 build.py --test
 - [7-Zip과 비교한 생성·복원 속도 및 파일 크기](benchmarks/7z.md)
 - [동일 자료 ZIP 생성 속도 및 크기 비교](benchmarks/README.md)
 - [압축 엔진 회귀 테스트](tests/Program.cs)와 [WPF 화면 테스트](ui-tests/Program.cs)
-- [libdeflate 1.27](https://github.com/ebiggers/libdeflate/releases/tag/v1.27)과 [Zstandard 1.6.0](https://github.com/facebook/zstd/releases/tag/v1.6.0)의 Windows x64 라이브러리를 사용합니다. [libdeflate 안내](vendor/libdeflate/COPYING)와 [Zstandard 안내](vendor/zstd/LICENSE)를 함께 배포합니다.
-- [7-Zip 26.07 x64 원본](https://github.com/ip7z/7zip/releases/tag/26.07)에서 추출한 `7z.dll`을 변경 없이 포함합니다. [저작권 및 라이선스](vendor/7zip/License.txt)는 실행 폴더에도 있습니다.
+- [SharpCompress](https://github.com/adamhathcock/sharpcompress), [SharpZipLib](https://github.com/icsharpcode/SharpZipLib), [ZstdSharp](https://github.com/oleg-st/ZstdSharp)를 포함한 관리 코드 어셈블리는 빌드할 때 EXE 리소스에 넣고 필요할 때 메모리에서 읽습니다. 버전은 [패키지 잠금 파일](src/packages.lock.json)에 기록합니다. 7-Zip 실행 파일이나 라이브러리를 호출하지 않습니다.
+- 7Z 초고속은 .NET의 Deflate와 원본 저장 방식을 사용합니다. MOA 초고속은 [Windows 압축 API](https://learn.microsoft.com/en-us/windows/win32/cmpapi/using-the-compression-api)의 XPRESS Huffman을 사용합니다.
 
 ### WSL에서 SDK를 작업 폴더에만 두는 방법
 

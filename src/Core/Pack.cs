@@ -1,12 +1,11 @@
 using System;
 using System.Collections.Generic;
-using System.Diagnostics;
 using System.IO;
 using System.Linq;
-using System.Runtime.InteropServices;
 using System.Threading;
-using Microsoft.Win32.SafeHandles;
 using MoaEngine;
+using ICSharpCode.SharpZipLib.Zip;
+using ICSharpCode.SharpZipLib.Checksum;
 using PackEntry = MoaEngine.SourceItem;
 
 namespace MoaZip.Core;
@@ -68,8 +67,9 @@ public static partial class Archives
                 SevenZipWriter.Write(output, entries, Report, token);
                 return;
             }
-            using var job = new PackJob(output, entries, password, progress, token);
-            job.WriteArchive(zip, level);
+            var source = new PackInput(entries, Report, token);
+            if (zip) PackZip(output, entries, level, password, source);
+            else PackSeven(output, entries, level, password, source, token);
         }
 
         bool verify = extension == ".moa" || level == PackLevel.Turbo;
@@ -154,230 +154,81 @@ public static partial class Archives
         return entries;
     }
 
-    [ComVisible(true), ClassInterface(ClassInterfaceType.None)]
-    private sealed class PackJob(Stream output, List<PackEntry> entries, string? password,
-        IProgress<JobProgress>? progress, CancellationToken token)
-        : IPackUpdate, IPackPassword, INativeOutput, IPackSeekOutput, IDisposable
+    private sealed class PackInput(IReadOnlyList<PackEntry> items, Action<int, string> report, CancellationToken token)
     {
-        private readonly HashSet<PackSource> _active = new();
-        private readonly Stopwatch _timer = Stopwatch.StartNew();
-        private readonly byte[] _buffer = new byte[65536];
-        private long _total;
-        private string _current = "압축 중";
-        private Exception? _error;
+        private readonly byte[] buffer = new byte[128 * 1024];
+        internal readonly long Total = items.Sum(item => item.Size);
+        private long done;
+        private int lastPercent = -1;
 
-        public void WriteArchive(bool zip, PackLevel level)
+        internal uint Copy(PackEntry item, Stream destination, bool checksum)
         {
-            var format = new Guid(zip ? "23170f69-40c1-278a-1000-000110010000" : "23170f69-40c1-278a-1000-000110070000");
-            var iid = typeof(IPackWriter).GUID;
-            Marshal.ThrowExceptionForHR(Native.CreateObject(ref format, ref iid, out var writer));
-            try
+            token.ThrowIfCancellationRequested();
+            if (item.IsDirectory) return 0;
+            using var source = item.OpenRead();
+            var crc = checksum ? new Crc32() : null;
+            long left = item.Size;
+            while (left > 0)
             {
-                ApplySettings((INativeProperties)writer, zip, level, password != null);
-                int hr = ((IPackWriter)writer).UpdateItems(this, (uint)entries.Count, this);
                 token.ThrowIfCancellationRequested();
-                if (_error != null) throw _error;
-                if (hr != 0) throw new IOException($"압축 파일을 만들 수 없습니다. 오류 코드 0x{hr:X8}");
+                int read = source.Read(buffer, 0, (int)Math.Min(buffer.Length, left));
+                if (read == 0) throw new EndOfStreamException("원본 파일이 잘렸습니다. " + item.Name);
+                crc?.Update(new ArraySegment<byte>(buffer, 0, read));
+                destination.Write(buffer, 0, read);
+                left -= read;
+                done += read;
+                int percent = (int)Math.Min(99, done * 100.0 / Total);
+                if (percent > lastPercent) report(percent, item.Name);
+                lastPercent = percent;
             }
-            finally { Marshal.FinalReleaseComObject(writer); }
+            return (uint)(crc?.Value ?? 0);
         }
+    }
 
-        private static void ApplySettings(INativeProperties properties, bool zip, PackLevel level, bool encrypted)
+    private static void PackZip(Stream output, IReadOnlyList<PackEntry> items, PackLevel level,
+        string? password, PackInput source)
+    {
+        var zip = new ZipOutputStream(output, 65536) { IsStreamOwner = false, NameTransform = null };
+        bool completed = false;
+        try
         {
-            uint strength = level switch
+            zip.SetLevel(level switch
             {
                 PackLevel.Store => 0, PackLevel.Fast => 1, PackLevel.Normal => 5, PackLevel.Maximum => 9,
                 _ => throw new ArgumentOutOfRangeException(nameof(level))
-            };
-            var names = new List<string> { "x" };
-            var values = new List<NativeVariant> { new() { Type = VarEnum.VT_UI4, UInt32 = strength } };
-            if (zip)
+            });
+            foreach (var item in items)
             {
-                names.Add("cu"); // Always mark non-ASCII ZIP names as UTF-8, including on Korean Windows.
-                values.Add(new NativeVariant { Type = VarEnum.VT_BOOL, Bool = -1 });
-            }
-            if (encrypted)
-            {
-                names.Add(zip ? "em" : "he");
-                values.Add(zip
-                    ? new NativeVariant { Type = VarEnum.VT_BSTR, Pointer = Marshal.StringToBSTR("AES256") }
-                    : new NativeVariant { Type = VarEnum.VT_BOOL, Bool = -1 });
-            }
-            try
-            {
-                int hr = properties.SetProperties(names.ToArray(), values.ToArray(), (uint)names.Count);
-                if (hr != 0) throw new IOException($"압축 설정을 적용할 수 없습니다. 오류 코드 0x{hr:X8}");
-            }
-            finally
-            {
-                foreach (var value in values)
-                    if (value.Type == VarEnum.VT_BSTR) Marshal.FreeBSTR(value.Pointer);
-            }
-        }
-
-        public void SetTotal(long total) => _total = total;
-        public void SetCompleted(IntPtr completed)
-        {
-            token.ThrowIfCancellationRequested();
-            if (_timer.ElapsedMilliseconds < 80 || completed == IntPtr.Zero || _total <= 0) return;
-            _timer.Restart();
-            int percent = (int)Math.Min(99, 100.0 * Marshal.ReadInt64(completed) / _total);
-            progress?.Report(new JobProgress(percent, _current));
-        }
-
-        public void GetUpdateItemInfo(uint index, out int data, out int properties, out uint oldIndex)
-        {
-            token.ThrowIfCancellationRequested();
-            data = properties = 1;
-            oldIndex = uint.MaxValue;
-        }
-
-        public void GetProperty(uint index, uint id, out NativeVariant value)
-        {
-            var entry = entries[(int)index];
-            value = id switch
-            {
-                3 => new() { Type = VarEnum.VT_BSTR, Pointer = Marshal.StringToBSTR(entry.Name) },
-                6 => new() { Type = VarEnum.VT_BOOL, Bool = entry.IsDirectory ? (short)-1 : (short)0 },
-                7 => new() { Type = VarEnum.VT_UI8, Value = entry.Size },
-                9 => new() { Type = VarEnum.VT_UI4, UInt32 = (uint)entry.Attributes },
-                12 => new() { Type = VarEnum.VT_FILETIME, Value = entry.Modified.ToFileTimeUtc() },
-                _ => default
-            };
-        }
-
-        public void CryptoGetTextPassword2(out int defined, out IntPtr value)
-        {
-            defined = password == null ? 0 : 1;
-            value = password == null ? IntPtr.Zero : Marshal.StringToBSTR(password);
-        }
-
-        public void GetStream(uint index, out INativeSequentialInput? input)
-        {
-            token.ThrowIfCancellationRequested();
-            PackEntry entry = entries[(int)index];
-            _current = entry.Name;
-            input = null;
-            if (entry.IsDirectory) return;
-            try
-            {
-                var info = new FileInfo(entry.Path);
-                if ((info.Attributes & FileAttributes.ReparsePoint) != 0 ||
-                    info.LastWriteTimeUtc != entry.Modified || info.Length != entry.Size)
-                    throw new IOException("압축 중 원본이 변경되었습니다. " + entry.Path);
-                var source = new PackSource(this, entry, token);
-                lock (_active) _active.Add(source);
-                input = source;
-            }
-            catch (Exception ex) { _error = ex; throw; }
-        }
-
-        public void SetOperationResult(int result)
-        {
-            if (result != 0) _error = new IOException("압축하지 못한 항목이 있습니다. " + _current);
-        }
-
-        public int Write(IntPtr data, uint size, IntPtr processed)
-        {
-            try
-            {
-                int left = checked((int)size);
-                while (left > 0)
+                // ZIP protects file data. A directory has no encrypted data stream.
+                zip.Password = item.IsDirectory ? null : password;
+                string name = item.Name.Replace('\\', '/') + (item.IsDirectory ? "/" : "");
+                var entry = new ZipEntry(name)
                 {
-                    token.ThrowIfCancellationRequested();
-                    int n = Math.Min(left, _buffer.Length);
-                    Marshal.Copy(data, _buffer, 0, n);
-                    output.Write(_buffer, 0, n);
-                    data += n;
-                    left -= n;
-                }
-                if (processed != IntPtr.Zero) Marshal.WriteInt32(processed, (int)size);
-                return 0;
-            }
-            catch (Exception ex) { _error = ex; return ex.HResult; }
-        }
-
-        public void Seek(long offset, SeekOrigin origin, IntPtr position)
-        {
-            long result = output.Seek(offset, origin);
-            if (position != IntPtr.Zero) Marshal.WriteInt64(position, result);
-        }
-        public void SetSize(long size) => output.SetLength(size);
-        public void Dispose()
-        {
-            foreach (var item in _active) item.Dispose();
-        }
-
-        // The ZIP writer can read multiple entries concurrently. Release each handle
-        // on its final read, retaining only unfinished streams for cancellation.
-        [ComVisible(true), ClassInterface(ClassInterfaceType.None)]
-        private sealed class PackSource(PackJob owner, PackEntry entry, CancellationToken cancellation) : INativeSequentialInput, IDisposable
-        {
-            private readonly FileStream _stream = new(entry.Path, FileMode.Open, FileAccess.Read, FileShare.Read, 1, FileOptions.SequentialScan);
-            private long _remaining = entry.Size;
-
-            [DllImport("kernel32.dll", SetLastError = true)]
-            private static extern bool ReadFile(SafeFileHandle file, IntPtr data, uint size, out int read, IntPtr overlapped);
-
-            public int Read(IntPtr data, uint size, IntPtr processed)
-            {
-                try
+                    IsUnicodeText = true,
+                    Size = item.Size,
+                    CompressionMethod = level == PackLevel.Store ? CompressionMethod.Stored : CompressionMethod.Deflated,
+                    DateTime = item.Modified.ToLocalTime(),
+                    ExternalFileAttributes = (int)item.Attributes,
+                    AESKeySize = zip.Password == null ? 0 : 256
+                };
+                // Preserve update times below DOS's two-second resolution.
+                using (var extra = new ZipExtraData())
                 {
-                    cancellation.ThrowIfCancellationRequested();
-                    int bytes = 0;
-                    if (_remaining != 0 && size != 0)
-                    {
-                        if (!ReadFile(_stream.SafeFileHandle, data, size, out bytes, IntPtr.Zero))
-                            throw new IOException("원본 파일을 읽지 못했습니다. " + entry.Path, Marshal.GetExceptionForHR(Marshal.GetHRForLastWin32Error()));
-                        if (bytes == 0 || bytes > _remaining)
-                            throw new IOException("압축 중 원본의 크기가 변경되었습니다. " + entry.Path);
-                        _remaining -= bytes;
-                    }
-                    if (_remaining == 0)
-                    {
-                        Dispose();
-                        lock (owner._active) owner._active.Remove(this);
-                    }
-                    if (processed != IntPtr.Zero) Marshal.WriteInt32(processed, bytes);
-                    return 0;
+                    extra.AddEntry(new NTTaggedData { LastModificationTime = item.Modified });
+                    entry.ExtraData = extra.GetEntryData();
                 }
-                catch (Exception ex) { owner._error = ex; return ex.HResult; }
+                zip.PutNextEntry(entry);
+                source.Copy(item, zip, false);
+                zip.CloseEntry();
             }
-
-            public void Dispose() => _stream.Dispose();
+            zip.Finish();
+            completed = true;
         }
-    }
-
-    // 7-Zip SDK IArchive.h, IStream.h and IPassword.h. Methods without
-    // PreserveSig use COM's default exception ↔ HRESULT conversion.
-    [ComImport, Guid("23170F69-40C1-278A-0000-000600A00000"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
-    private interface IPackWriter
-    {
-        [PreserveSig] int UpdateItems(INativeOutput output, uint count, IPackUpdate callback);
-    }
-
-    [ComImport, Guid("23170F69-40C1-278A-0000-000600800000"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
-    private interface IPackUpdate
-    {
-        void SetTotal(long total);
-        void SetCompleted(IntPtr completed);
-        void GetUpdateItemInfo(uint index, out int data, out int properties, out uint oldIndex);
-        void GetProperty(uint index, uint id, out NativeVariant value);
-        void GetStream(uint index, [MarshalAs(UnmanagedType.Interface)] out INativeSequentialInput? input);
-        void SetOperationResult(int result);
-    }
-
-    [ComImport, Guid("23170F69-40C1-278A-0000-000500110000"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
-    private interface IPackPassword
-    {
-        void CryptoGetTextPassword2(out int defined, out IntPtr value);
-    }
-
-    [ComImport, Guid("23170F69-40C1-278A-0000-000300040000"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
-    private interface IPackSeekOutput
-    {
-        [PreserveSig] int Write(IntPtr data, uint size, IntPtr processed);
-        void Seek(long offset, SeekOrigin origin, IntPtr position);
-        void SetSize(long size);
+        finally
+        {
+            // Finishing a partial entry can report an expected size mismatch.
+            // Preserve the original read error or cancellation in that case.
+            try { zip.Dispose(); } catch (Exception) when (!completed) { }
+        }
     }
 }

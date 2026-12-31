@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Text;
+using System.Linq;
 using System.Threading;
 
 namespace MoaEngine;
@@ -12,15 +13,7 @@ public static partial class SevenZipWriter
     private static void WriteHeader(Stream output, long start, IReadOnlyList<SourceItem> items, Packed[] packed, CancellationToken token)
     {
         long headerStart = output.Position;
-        int files = 0, zeroFiles = 0;
-        long nameBytes = 1;
-        foreach (var item in items)
-        {
-            if (item.Size != 0) files++;
-            else if (!item.IsDirectory) zeroFiles++;
-            nameBytes += 2L * (item.Name.Length + 1);
-        }
-
+        int files = items.Count(item => item.Size != 0);
         var h = new Header(output, token);
         h.Byte(0x01); // Header
         if (files != 0)
@@ -59,6 +52,21 @@ public static partial class SevenZipWriter
             h.Byte(0x08); // SubStreamsInfo, one substream per folder
             h.Byte(0);
             h.Byte(0);    // End MainStreamsInfo
+        }
+
+        WriteFilesInfo(h, items);
+        WriteSignature(output, start, headerStart, h.Flush());
+    }
+
+    internal static void WriteFilesInfo(Header h, IReadOnlyList<SourceItem> items)
+    {
+        int files = 0, zeroFiles = 0;
+        long nameBytes = 1;
+        foreach (var item in items)
+        {
+            if (item.Size != 0) files++;
+            else if (!item.IsDirectory) zeroFiles++;
+            nameBytes += 2L * (item.Name.Length + 1);
         }
 
         h.Byte(0x05); // FilesInfo
@@ -103,7 +111,10 @@ public static partial class SevenZipWriter
         foreach (var item in items) h.UInt32((uint)item.Attributes);
         h.Byte(0); // End FilesInfo
         h.Byte(0); // End Header
-        uint nextCrc = h.Flush();
+    }
+
+    internal static void WriteSignature(Stream output, long start, long headerStart, uint nextCrc)
+    {
         long end = output.Position;
 
         // The start-header CRC covers only offset, size and next-header CRC.
@@ -122,11 +133,13 @@ public static partial class SevenZipWriter
 
     // Keep a small staging buffer and increment the CRC while writing. Long
     // paths and large file counts never require a second in-memory header.
-    private sealed class Header(Stream output, CancellationToken token)
+    internal sealed class Header(Stream output, CancellationToken token)
     {
         private readonly byte[] buffer = new byte[65536];
         private int used, written;
         private uint crc;
+
+        internal int Length => written + used;
 
         internal void Byte(byte value)
         {

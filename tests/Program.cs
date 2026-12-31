@@ -56,6 +56,7 @@ internal static class Program
         }
         Run("MOA duplicate block reuse", DuplicateBlocks);
         Run("detect staging write mismatch", ReadBack);
+        Run("verify complete block CRC during output readback", RangeVerification);
         Run("large streaming Turbo 7z", StreamedTurbo);
         Run("nested .tar.gz and rollback", dir => CompressedTar(dir, ".tar.gz"));
         Run("nested .tgz and rollback", dir => CompressedTar(dir, ".tgz"));
@@ -220,6 +221,33 @@ internal static class Program
         var result = Archives.Extract(path, Combine(dir, "out"), null, true, null, null, default);
         Require(Directory.Exists(Combine(result, "빈 폴더")) && new FileInfo(Combine(result, "empty.bin")).Length == 0,
             "Empty members lost");
+    }
+
+    private static void RangeVerification(string dir)
+    {
+        // Store a raw block, then corrupt its payload without touching metadata.
+        var bytes = new byte[(2 << 20) + 131072];
+        new Random(481).NextBytes(bytes);
+        string path = Combine(dir, "payload.dat");
+        File.WriteAllBytes(path, bytes);
+        foreach (string extension in new[] { ".moa", ".7z" })
+        {
+            var level = extension == ".moa" ? PackLevel.Store : PackLevel.Turbo;
+            string archive = Archives.Pack(new[] { path }, Combine(dir, "bad" + extension), level,
+                null, null, default);
+            using (var output = new FileStream(archive, FileMode.Open, FileAccess.ReadWrite))
+            {
+                output.Position = 900000;
+                int value = output.ReadByte();
+                Require(value >= 0, "Stored block not present");
+                output.Position--;
+                output.WriteByte((byte)(value ^ 8));
+            }
+            string folder = Directory.CreateDirectory(Combine(dir, "out")).FullName;
+            Expect<InvalidDataException>(() => Archives.Extract(archive, folder, null, true, null, null, default));
+            Empty(folder);
+            Expect<InvalidDataException>(() => Archives.Test(archive, null, null, default));
+        }
     }
 
     private static void ReadBack(string dir)

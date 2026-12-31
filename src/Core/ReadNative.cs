@@ -2,167 +2,32 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
-using System.Runtime.InteropServices;
 using System.Text;
 using System.Threading;
+using ICSharpCode.SharpZipLib.GZip;
+using ICSharpCode.SharpZipLib.Zip;
+using SharpCompress.Archives;
+using SharpCompress.Readers;
+using Mode = SharpCompress.Compressors.CompressionMode;
+using Codec = SharpCompress.Compressors;
+using SC = SharpCompress.Common;
 
 namespace MoaZip.Core;
 
-// The reader controls every output stream. No member path is passed to a native
-// file-creation function. The DLL only receives bytes, indexes and callbacks.
-[ComImport, Guid("23170F69-40C1-278A-0000-000600600000"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
-internal interface INativeArchiveReader
+// Both readers supply bytes only. ReadPaths validates every entry before we
+// create any output, and ReadStage owns publication and rollback.
+internal sealed class ReadSession : IDisposable
 {
-    [PreserveSig] int Open(INativeInput stream, ref ulong searchLimit, IOpenCallback callback);
-    void Close();
-    uint GetNumberOfItems();
-    void GetProperty(uint index, uint property, out NativeVariant value);
-    [PreserveSig] int Extract([MarshalAs(UnmanagedType.LPArray, SizeParamIndex = 1)] int[]? indexes,
-        uint count, int testMode, IExtractCallback callback);
-    void GetArchiveProperty(uint property, out NativeVariant value);
-}
-
-[ComImport, Guid("23170F69-40C1-278A-0000-000600100000"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
-internal interface IOpenCallback
-{
-    [PreserveSig] int SetTotal(IntPtr files, IntPtr bytes);
-    [PreserveSig] int SetCompleted(IntPtr files, IntPtr bytes);
-}
-
-[ComImport, Guid("23170F69-40C1-278A-0000-000600200000"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
-internal interface IExtractCallback
-{
-    [PreserveSig] int SetTotal(ulong bytes);
-    [PreserveSig] int SetCompleted(IntPtr bytes);
-    [PreserveSig] int GetStream(uint index, out INativeOutput? stream, int mode);
-    [PreserveSig] int PrepareOperation(int mode);
-    [PreserveSig] int SetOperationResult(int result);
-}
-
-internal sealed class ReadFormat
-{
-    public Guid Id;
-    public string Name = "";
-    private string[] extensions = Array.Empty<string>();
-    private readonly List<byte[]> signatures = new();
-    private int offset;
-
-    private static readonly Lazy<ReadFormat[]> All = new(Load);
-
-    private bool Matches(byte[] header, int length)
-    {
-        foreach (byte[] signature in signatures)
-        {
-            if (offset + signature.Length > length) continue;
-            int i = 0;
-            while (i < signature.Length && header[offset + i] == signature[i]) i++;
-            if (i == signature.Length) return true;
-        }
-        return false;
-    }
-
-    public static IEnumerable<ReadFormat> Candidates(Stream stream, string path)
-    {
-        if (ReadVolumes.IsSplit(path)) path = Path.GetFileNameWithoutExtension(path);
-        string ext = Path.GetExtension(path).TrimStart('.');
-        byte[] header = new byte[Math.Min(stream.Length, 0x8400)];
-        int bytes = stream.Read(header, 0, header.Length);
-        return All.Value.Select(format => new
-        {
-            format,
-            match = format.Matches(header, bytes),
-            extension = format.extensions.Contains(ext, StringComparer.OrdinalIgnoreCase)
-        }).Where(p => p.match || p.extension).OrderByDescending(p => p.match)
-          .ThenByDescending(p => p.extension).Select(p => p.format);
-    }
-
-    // Query format IDs and magic numbers once. A signature match takes precedence
-    // over an extension, including for the two different RAR handlers.
-    private static ReadFormat[] Load()
-    {
-        Marshal.ThrowExceptionForHR(Native.GetNumberOfFormats(out uint count));
-        var formats = new List<ReadFormat>();
-        for (uint i = 0; i < count; i++)
-        {
-            NativeVariant Property(uint id)
-            {
-                Marshal.ThrowExceptionForHR(Native.GetHandlerProperty2(i, id, out var value));
-                return value;
-            }
-            byte[] Binary(uint id)
-            {
-                var v = Property(id);
-                if (v.Pointer == IntPtr.Zero) return Array.Empty<byte>();
-                try
-                {
-                    var data = new byte[Marshal.ReadInt32(v.Pointer, -4)];
-                    Marshal.Copy(v.Pointer, data, 0, data.Length);
-                    return data;
-                }
-                finally { Native.PropVariantClear(ref v); }
-            }
-            var name = Text(Property(0)) ?? "";
-            if (name is not ("7z" or "zip" or "Rar" or "Rar5" or "tar" or "gzip" or "bzip2"
-                or "xz" or "zstd" or "lzma" or "Cab" or "Iso" or "Udf" or "wim" or "Ar"
-                or "Arj" or "Cpio" or "Lzh" or "Xar" or "Rpm" or "Z" or "Chm")) continue;
-            var format = new ReadFormat
-            {
-                Name = name.ToUpperInvariant(), Id = new Guid(Binary(1)),
-                extensions = (Text(Property(2)) ?? "").Split(' '),
-                offset = (int)Property(8).UInt32
-            };
-            var single = Binary(6);
-            if (single.Length > 0) format.signatures.Add(single);
-            var multi = Binary(7);
-            for (int j = 0; j < multi.Length;)
-            {
-                int length = multi[j++];
-                var signature = new byte[length];
-                Array.Copy(multi, j, signature, 0, length);
-                format.signatures.Add(signature);
-                j += length;
-            }
-            formats.Add(format);
-        }
-        return formats.ToArray();
-    }
-
-    internal static string? Text(NativeVariant value)
-    {
-        if (value.Type == VarEnum.VT_EMPTY) return null;
-        try { return value.Type == VarEnum.VT_BSTR && value.Pointer != IntPtr.Zero
-            ? Marshal.PtrToStringBSTR(value.Pointer) : null; }
-        finally { Native.PropVariantClear(ref value); }
-    }
-}
-
-[ComVisible(true), ClassInterface(ClassInterfaceType.None)]
-internal sealed class ReadSession : INativeInput, INativeOutput, INativePassword, IOpenCallback, IExtractCallback, IDisposable
-{
-    // Property IDs from the 7-Zip SDK's PropID.h.
-    private enum Property : uint
-    {
-        Path = 3, Directory = 6, Size = 7, PackedSize = 8, Attributes = 9, Modified = 12, Encrypted = 15,
-        Anti = 21, PosixMode = 53, SymLink = 54, AltStream = 63, Errors = 71, HardLink = 90, CopyLink = 95
-    }
-
     private readonly Stream source;
     private readonly CancellationToken token;
     private readonly string? password;
-    private readonly byte[] input = Array.Empty<byte>(), output = Array.Empty<byte>();
     private readonly MoaEngine.IArchiveReader? independent;
-    private INativeArchiveReader? reader;
-    private Exception? error;
-    private bool requestedPassword;
-    private IProgress<JobProgress>? progress;
-    private Func<Entry, Stream?>? create;
-    private Stream? destination;
-    private Entry? current;
-    private bool testing;
-    private long total, written;
-    private int lastPercent = -1;
-    private const int Abort = unchecked((int)0x80004004);
-    private int Status => token.IsCancellationRequested || error != null ? Abort : 0;
+    private IArchive? archive;
+    private ZipFile? encryptedZip;
+    private readonly List<IArchiveEntry> members = new();
+    private Func<Stream>? singleStream;
+    private static readonly Encoding Utf8 = new UTF8Encoding(false, true);
+    private static readonly Encoding Korean = Encoding.GetEncoding(949);
 
     public ArchiveInfo Info { get; } = new();
 
@@ -183,6 +48,11 @@ internal sealed class ReadSession : INativeInput, INativeOutput, INativePassword
                 source.Position = 0;
                 independent = MoaEngine.SevenZipReader.TryOpen(source, token);
                 if (independent != null) Info.Format = "7Z";
+                else
+                {
+                    independent = WindowsArchive.TryOpen(source, Info.FilePath, token);
+                    if (independent != null) Info.Format = Path.GetExtension(Info.FilePath).TrimStart('.').ToUpperInvariant();
+                }
             }
             if (independent != null)
             {
@@ -191,10 +61,12 @@ internal sealed class ReadSession : INativeInput, INativeOutput, INativePassword
                 return;
             }
             source.Position = 0;
-            input = new byte[65536];
-            output = new byte[65536];
-            OpenReader();
-            ListEntries();
+            try
+            {
+                OpenStream();
+                token.ThrowIfCancellationRequested();
+            }
+            catch (Exception ex) when (IsCodecError(ex)) { throw DecodeError(ex, false); }
         }
         catch { Dispose(); throw; }
     }
@@ -217,110 +89,184 @@ internal sealed class ReadSession : INativeInput, INativeOutput, INativePassword
             entries[i] = new Entry
             {
                 Index = i, Path = paths.Add(item.Path, item.IsDirectory), IsDirectory = item.IsDirectory,
-                Size = item.Size, PackedSize = item.PackedSize, Modified = item.Modified
+                Size = item.Size, PackedSize = independent is WindowsArchive ? null : item.PackedSize, Modified = item.Modified
             };
             Info.UnpackedSize += item.Size;
         }
         Info.Entries = entries;
     }
 
-    private void OpenReader()
+    private static string DecodeName(byte[] bytes, int index, int count, SC.EncodingType type)
     {
-        foreach (var format in ReadFormat.Candidates(source, Info.FilePath))
+        try { return Utf8.GetString(bytes, index, count); }
+        catch (DecoderFallbackException) when (type == SC.EncodingType.Default)
         {
-            token.ThrowIfCancellationRequested();
-            Guid iid = typeof(INativeArchiveReader).GUID;
-            Marshal.ThrowExceptionForHR(Native.CreateObject(ref format.Id, ref iid, out var instance));
-            reader = (INativeArchiveReader)instance;
-            source.Position = 0;
-            ulong searchLimit = 1 << 23;
-            int result = reader.Open(this, ref searchLimit, this);
-            ThrowCallbackError();
-            if (result == 0)
-            {
-                reader.GetArchiveProperty((uint)Property.Errors, out var flags);
-                if ((flags.UInt32 & 4) != 0) throw new PasswordRequiredException();
-                if (flags.UInt32 != 0) throw FormatError();
-                Info.Format = format.Name;
-                return;
-            }
-            if (requestedPassword) throw new PasswordRequiredException();
-            CloseReader();
+            return Korean.GetString(bytes, index, count);
+        }
+    }
+
+    // A corrupt central directory can otherwise appear to end early, leaving
+    // the caller with a plausible, incomplete list of files. Compare against
+    // the count stored independently in the end record (including ZIP64).
+    private long ZipEntryCount()
+    {
+        using var reader = new BinaryReader(source, Encoding.UTF8, leaveOpen: true);
+        int length = (int)Math.Min(65535 + 22, source.Length);
+        long start = source.Length - length;
+        source.Position = start;
+        var tail = reader.ReadBytes(length);
+        for (int i = tail.Length - 22; i >= 0; --i)
+        {
+            if (tail[i] != 0x50 || BitConverter.ToUInt32(tail, i) != 0x06054b50 ||
+                i + 22 + BitConverter.ToUInt16(tail, i + 20) != tail.Length) continue;
+            int count = BitConverter.ToUInt16(tail, i + 10);
+            if (count < ushort.MaxValue) return count;
+            if (start + i < 20) throw FormatError();
+            source.Position = start + i - 20;
+            if (reader.ReadUInt32() != 0x07064b50) throw FormatError();
+            reader.ReadUInt32();
+            long offset = reader.ReadInt64();
+            if (offset < 0 || offset > start + i - 76) throw FormatError();
+            source.Position = offset;
+            if (reader.ReadUInt32() != 0x06064b50) throw FormatError();
+            source.Position = offset + 32;
+            return reader.ReadInt64();
         }
         throw FormatError();
     }
 
-    private InvalidDataException FormatError() => new(source is ReadVolumes
-        ? "분할 압축 파일이 손상되었거나 일부가 없습니다. 모든 조각을 같은 폴더에 모아 주세요."
-        : "지원하지 않는 형식이거나 압축 파일이 손상되었습니다.");
-
-    private void ListEntries()
+    private void OpenArchive(bool zip)
     {
-        uint count = reader!.GetNumberOfItems();
+        long? expected = zip ? ZipEntryCount() : null;
+        source.Position = 0;
+        var options = new ReaderOptions
+        {
+            LeaveStreamOpen = true, Password = password,
+            ArchiveEncoding = new SC.ArchiveEncoding
+            {
+                Default = Korean, Password = Encoding.UTF8, CustomDecoder = DecodeName
+            }
+        };
+        // A password check on the first local ZIP header can cause automatic
+        // format detection to reject a perfectly valid encrypted directory.
+        archive = zip ? SharpCompress.Archives.Zip.ZipArchive.OpenArchive(source, options)
+                      : ArchiveFactory.OpenArchive(source, options);
+        Info.Format = archive.Type switch
+        {
+            SC.ArchiveType.SevenZip => "7Z",
+            SC.ArchiveType.Zip => "ZIP",
+            SC.ArchiveType.Rar => "RAR",
+            SC.ArchiveType.Tar => "TAR",
+            _ => throw FormatError()
+        };
         var entries = new List<Entry>();
         var paths = new ReadPaths();
-        for (uint index = 0; index < count; index++)
+        foreach (var member in archive.Entries)
         {
             token.ThrowIfCancellationRequested();
-            NativeVariant Get(Property property)
+            if (!member.IsComplete) throw FormatError();
+            string name = paths.Add(member.Key ?? "", member.IsDirectory);
+            uint attributes = Info.Format == "TAR" ? 0 : unchecked((uint)(member.Attrib ?? 0));
+            if (IsLink(attributes) || !string.IsNullOrEmpty(member.LinkTarget) ||
+                member is SC.Rar.RarEntry rar && (rar.IsRedir || (attributes & 0xf000) == 0xa000) ||
+                member is SC.SevenZip.SevenZipEntry seven && ((seven.ExtendedAttrib ?? 0) & 0xf000) == 0xa000)
+                throw new InvalidDataException($"링크나 특수 항목은 열 수 없습니다. {name}");
+            long size = member.Size;
+            long packed = member.CompressedSize;
+            if (size < 0 || packed < 0 || size > long.MaxValue - Info.UnpackedSize)
+                throw FormatError();
+            entries.Add(new Entry
             {
-                reader.GetProperty(index, (uint)property, out var value);
-                return value;
-            }
-
-            string? name = ReadFormat.Text(Get(Property.Path));
-            // Unix ZIPs lacking a UTF-8 flag sometimes contain Korean legacy
-            // names. Retry only entries for which the handler escaped invalid
-            // UTF-8 bytes, keeping valid UTF-8 names in the same archive intact.
-            if (Info.Format == "ZIP" && name != null && name.Any(c => c is >= '\uEF80' and <= '\uEFFF'))
-            {
-                var settings = (INativeProperties)reader;
-                var cp = new NativeVariant { Type = VarEnum.VT_UI4, UInt32 = 949 };
-                if (settings.SetProperties(new[] { "cp" }, new[] { cp }, 1) == 0)
-                {
-                    name = ReadFormat.Text(Get(Property.Path));
-                    settings.SetProperties(Array.Empty<string>(), Array.Empty<NativeVariant>(), 0);
-                }
-            }
-            if (Info.Format == "GZIP" && count == 1)
-                name = ReadGzipName() ?? name;
-            if (string.IsNullOrEmpty(name) && count == 1)
-                name = ReadPaths.DefaultName(Info.FilePath);
-            bool directory = Get(Property.Directory).Bool != 0;
-            string path = paths.Add(name ?? "", directory);
-            uint attributes = Get(Property.Attributes).UInt32;
-            uint mode = Get(Property.PosixMode).UInt32;
-            if (IsLink(attributes) || (mode & 0xf000) == 0xa000 || Get(Property.AltStream).Bool != 0 ||
-                Get(Property.Anti).Bool != 0 || ReadFormat.Text(Get(Property.SymLink)) != null ||
-                ReadFormat.Text(Get(Property.HardLink)) != null || ReadFormat.Text(Get(Property.CopyLink)) != null)
-                throw new InvalidDataException($"링크나 특수 항목은 열 수 없습니다. {path}");
-
-            var size = Get(Property.Size);
-            var packed = Get(Property.PackedSize);
-            var modified = Get(Property.Modified);
-            DateTime? time = null;
-            if (modified.Type == VarEnum.VT_FILETIME && modified.Value >= 0 && modified.Value <= 2650467743999999999L)
-                time = DateTime.FromFileTime(modified.Value);
-            var entry = new Entry
-            {
-                Index = checked((int)index), Path = path, IsDirectory = directory,
-                // Gzip's trailer stores only the final member's size modulo 2^32.
-                SizeKnown = size.Type != VarEnum.VT_EMPTY && Info.Format != "GZIP",
-                Size = size.Type == VarEnum.VT_EMPTY ? 0 : checked((long)size.Unsigned), Modified = time,
-                PackedSize = packed.Type == VarEnum.VT_EMPTY ? null : checked((long)packed.Unsigned),
-                Encrypted = Get(Property.Encrypted).Bool != 0
-            };
-            Info.UnpackedSize = checked(Info.UnpackedSize + entry.Size);
-            entries.Add(entry);
+                Index = members.Count, Path = name, IsDirectory = member.IsDirectory,
+                Size = size, PackedSize = Info.Format == "7Z" ? null : packed,
+                Modified = member.LastModifiedTime is { Year: > 1601 } stamp ? stamp.ToLocalTime() : null,
+                Encrypted = member.IsEncrypted
+            });
+            members.Add(member);
+            Info.UnpackedSize += size;
         }
+        if (!archive.IsComplete || (expected.HasValue && expected.Value != entries.Count)) throw FormatError();
         Info.Entries = entries;
     }
 
-    // The gzip header does not indicate a code page. Prefer well-formed UTF-8,
-    // falling back to the native handler's local encoding on older archives.
+    // Raw compressors expose exactly one file even if its bytes form a TAR.
+    // This keeps preview, single-layer extraction and explicit TAR unwrapping
+    // consistent and avoids relying on an untrusted gzip ISIZE for allocation.
+    private void OpenStream()
+    {
+        var header = new byte[13];
+        int length = source.Read(header, 0, header.Length);
+        source.Position = 0;
+        bool Match(params byte[] prefix)
+        {
+            if (length < prefix.Length) return false;
+            for (int i = 0; i < prefix.Length; ++i) if (prefix[i] != header[i]) return false;
+            return true;
+        }
+        string? name = null;
+        long size = -1;
+        if (Match(0x1f, 0x8b, 8))
+        {
+            Info.Format = "GZIP";
+            name = ReadGzipName();
+            singleStream = () => new GZipInputStream(source) { IsStreamOwner = false };
+        }
+        else if (Match(0x42, 0x5a, 0x68))
+        {
+            Info.Format = "BZIP2";
+            singleStream = () => Codec.BZip2.BZip2Stream.Create(source, Mode.Decompress, true, leaveOpen: true);
+        }
+        else if (Match(0xfd, 0x37, 0x7a, 0x58, 0x5a, 0))
+        {
+            Info.Format = "XZ";
+            singleStream = () => new Codec.Xz.XZStream(source);
+        }
+        else if (Match(0x28, 0xb5, 0x2f, 0xfd))
+        {
+            Info.Format = "ZSTD";
+            singleStream = () => new Codec.ZStandard.DecompressionStream(source);
+        }
+        else if (Match(0x4c, 0x5a, 0x49, 0x50))
+        {
+            Info.Format = "LZIP";
+            singleStream = () => Codec.LZMA.LZipStream.Create(source, Mode.Decompress, leaveOpen: true);
+        }
+        else if (Match(0x1f, 0x9d))
+        {
+            Info.Format = "Z";
+            singleStream = () => new Codec.Lzw.LzwStream(source);
+        }
+        else if (length == 13 && Path.GetExtension(Info.FilePath).Equals(".lzma", StringComparison.OrdinalIgnoreCase))
+        {
+            Info.Format = "LZMA";
+            size = BitConverter.ToInt64(header, 5);
+            if (size < -1 || header[0] >= 225) throw FormatError();
+            singleStream = () =>
+            {
+                source.Position = header.Length;
+                return Codec.LZMA.LzmaStream.Create(header.Take(5).ToArray(), source,
+                    source.Length - header.Length, size, leaveOpen: true);
+            };
+        }
+        else
+        {
+            OpenArchive(Match(0x50, 0x4b, 3, 4) || Match(0x50, 0x4b, 5, 6));
+            return;
+        }
+        if (string.IsNullOrEmpty(name)) name = ReadPaths.DefaultName(Info.FilePath);
+        Info.UnpackedSize = Math.Max(size, 0);
+        Info.Entries = new[]
+        {
+            new Entry
+            {
+                Path = new ReadPaths().Add(name!, false), SizeKnown = size >= 0,
+                Size = Info.UnpackedSize, PackedSize = Info.PackedSize
+            }
+        };
+    }
+
     private string? ReadGzipName()
     {
-        long position = source.Position;
         try
         {
             source.Position = 3;
@@ -332,14 +278,34 @@ internal sealed class ReadSession : INativeInput, INativeOutput, INativePassword
             for (int i = 0; i < bytes.Length; i++)
             {
                 int next = source.ReadByte();
-                if (next == -1) break;
-                if (next == 0) return new UTF8Encoding(false, true).GetString(bytes, 0, i);
+                if (next < 0) break;
+                if (next == 0) return DecodeName(bytes, 0, i, SC.EncodingType.Default);
                 bytes[i] = (byte)next;
             }
-            return null;
+            throw FormatError();
         }
-        catch (DecoderFallbackException) { return null; }
-        finally { source.Position = position; }
+        finally { source.Position = 0; }
+    }
+
+    private Stream OpenMember(int index)
+    {
+        if (singleStream != null) return singleStream();
+        var member = members[index];
+        if (Info.Format == "ZIP" && member.IsEncrypted)
+        {
+            // SharpZipLib handles AES entries whose local size is supplied by
+            // a data descriptor. Keep the order and names of the checked index.
+            if (encryptedZip == null)
+            {
+                source.Position = 0;
+                encryptedZip = new ZipFile(source, true) { Password = password };
+                if (encryptedZip.Count != members.Count) throw FormatError();
+            }
+            var entry = encryptedZip[index];
+            if (entry.Size != member.Size || !entry.IsCrypted || entry.IsDirectory) throw FormatError();
+            if (entry.CanDecompress) return encryptedZip.GetInputStream(index);
+        }
+        return member.OpenEntryStream();
     }
 
     public void Run(int[]? indexes, bool test, Func<Entry, Stream?>? openStream, IProgress<JobProgress>? reporter)
@@ -354,163 +320,132 @@ internal sealed class ReadSession : INativeInput, INativeOutput, INativePassword
             token.ThrowIfCancellationRequested();
             return;
         }
-        testing = test;
-        progress = reporter;
-        create = openStream;
-        try
+        var selected = indexes == null ? null : new HashSet<int>(indexes);
+        long total = indexes == null ? Info.UnpackedSize : indexes.Sum(i => Info.Entries[i].Size);
+        long written = 0;
+        int previous = -1;
+        var buffer = new byte[65536];
+
+        void Progress(Entry item)
         {
-            int result = reader!.Extract(indexes, indexes == null ? uint.MaxValue : (uint)indexes.Length, test ? 1 : 0, this);
-            ThrowCallbackError();
-            if (result != 0) throw new InvalidDataException("압축 데이터를 읽을 수 없습니다. 파일이 손상되었는지 확인하세요.");
+            int percent = !item.SizeKnown ? (int)(99.0 * source.Position / source.Length)
+                : total == 0 ? 0 : (int)(99.0 * written / total);
+            if (percent <= previous) return;
+            previous = percent;
+            reporter?.Report(new JobProgress(percent, item.Path));
+            token.ThrowIfCancellationRequested();
         }
-        finally
+
+        void Extract(int index, IReader? reader = null)
         {
-            // Cancellation can bypass SetOperationResult. Close any partially
-            // written file before the caller attempts to remove the staging tree.
-            destination?.Dispose();
-            destination = null;
+            token.ThrowIfCancellationRequested();
+            var item = Info.Entries[index];
+            bool include = selected == null || selected.Contains(index);
+            if (include) Progress(item);
+            if (item.Encrypted && string.IsNullOrEmpty(password))
+                throw new PasswordRequiredException("암호가 필요한 압축 파일입니다.");
+            using Stream? output = test || !include ? null : openStream!(item);
+            if (item.IsDirectory) return;
+            try
+            {
+                using Stream input = reader != null ? reader.OpenEntryStream() : OpenMember(index);
+                try
+                {
+                    // Raw ZIP and 7z streams do not always validate member CRCs.
+                    // AE-2 ZIP uses its own authentication code instead of a CRC.
+                    uint expected = Info.Format is "ZIP" or "7Z" ? (uint)members[index].Crc : 0;
+                    bool checkCrc = expected != 0 ||
+                        (Info.Format == "ZIP" && (!item.Encrypted || encryptedZip![index].AESKeySize == 0));
+                    uint crc = 0;
+                    long count = 0;
+                    for (;;)
+                    {
+                        token.ThrowIfCancellationRequested();
+                        int n = input.Read(buffer, 0, buffer.Length);
+                        if (n == 0) break;
+                        if (item.SizeKnown && n > item.Size - count) throw FormatError();
+                        count = checked(count + n);
+                        if (checkCrc) crc = MoaEngine.Deflate.Crc32(crc, buffer, n);
+                        output?.Write(buffer, 0, n);
+                        if (include)
+                        {
+                            written = checked(written + n);
+                            Progress(item);
+                        }
+                    }
+                    if ((item.SizeKnown && count != item.Size) || (checkCrc && crc != expected))
+                        throw DecodeError(null, item.Encrypted);
+                }
+                catch
+                {
+                    // EntryStream otherwise drains the rest of a solid member
+                    // on Dispose, including after cancellation or a write error.
+                    reader?.Cancel();
+                    throw;
+                }
+            }
+            catch (Exception ex) when (IsCodecError(ex)) { throw DecodeError(ex, item.Encrypted); }
         }
+
+        if (archive?.IsSolid == true)
+        {
+            // Some readers emit directories first. Match by validated key and
+            // decode preceding members to advance the shared history only once.
+            var byName = new Dictionary<string, int>(members.Count, StringComparer.Ordinal);
+            for (int i = 0; i < members.Count; ++i)
+            {
+                token.ThrowIfCancellationRequested();
+                if (byName.ContainsKey(members[i].Key!)) throw FormatError();
+                byName.Add(members[i].Key!, i);
+            }
+            int remaining = selected?.Count ?? members.Count;
+            using var reader = archive.ExtractAllEntries();
+            while (remaining != 0 && reader.MoveToNextEntry())
+            {
+                if (!byName.TryGetValue(reader.Entry.Key ?? "", out int index)) throw FormatError();
+                byName.Remove(reader.Entry.Key!);
+                Extract(index, reader);
+                if (selected == null || selected.Contains(index)) remaining--;
+            }
+            if (remaining != 0) throw FormatError();
+        }
+        else
+        {
+            foreach (int index in indexes ?? Enumerable.Range(0, Info.Entries.Count))
+                Extract(index);
+        }
+        token.ThrowIfCancellationRequested();
     }
 
-    private void ThrowCallbackError()
+    private static bool IsCodecError(Exception ex) => ex is SC.SharpCompressException or
+        ICSharpCode.SharpZipLib.SharpZipBaseException or EndOfStreamException or
+        System.Security.Cryptography.CryptographicException or DecoderFallbackException or OverflowException or
+        NotSupportedException or IndexOutOfRangeException or ArgumentOutOfRangeException;
+
+    private Exception DecodeError(Exception? ex, bool encrypted)
     {
         token.ThrowIfCancellationRequested();
-        if (error != null) throw error;
+        if (ex is NotSupportedException)
+            return new InvalidDataException("이 파일의 압축 방식은 지원하지 않습니다.", ex);
+        if (ex is ZipException && ex.Message.IndexOf("authentication code", StringComparison.OrdinalIgnoreCase) >= 0)
+            return FormatError(ex);
+        if (encrypted || ex is SC.CryptographicException or System.Security.Cryptography.CryptographicException ||
+            ex?.Message.IndexOf("password", StringComparison.OrdinalIgnoreCase) >= 0)
+            return new PasswordRequiredException("암호가 잘못되었거나 암호화된 파일이 손상되었습니다.", ex);
+        return FormatError(ex);
     }
 
-    private int Fail(Exception ex)
-    {
-        Interlocked.CompareExchange(ref error, ex, null);
-        return Abort;
-    }
-
-    public int CryptoGetTextPassword(out IntPtr value)
-    {
-        value = IntPtr.Zero;
-        requestedPassword = true;
-        if (string.IsNullOrEmpty(password)) return Fail(new PasswordRequiredException("암호가 필요한 압축 파일입니다."));
-        value = Marshal.StringToBSTR(password);
-        return Status;
-    }
-
-    public int Read(IntPtr data, uint size, IntPtr processed)
-    {
-        try
-        {
-            if (Status != 0) return Abort;
-            int length = source.Read(input, 0, (int)Math.Min(size, input.Length));
-            Marshal.Copy(input, 0, data, length);
-            if (processed != IntPtr.Zero) Marshal.WriteInt32(processed, length);
-            return 0;
-        }
-        catch (Exception ex) { return Fail(ex); }
-    }
-
-    public int Seek(long offset, SeekOrigin origin, IntPtr position)
-    {
-        try
-        {
-            long result = source.Seek(offset, origin);
-            if (position != IntPtr.Zero) Marshal.WriteInt64(position, result);
-            return Status;
-        }
-        catch (Exception ex) { return Fail(ex); }
-    }
-
-    public int SetTotal(IntPtr files, IntPtr bytes) => Status;
-    public int SetCompleted(IntPtr files, IntPtr bytes) => Status;
-    public int SetTotal(ulong bytes) { total = (long)bytes; return Status; }
-    public int SetCompleted(IntPtr bytes)
-    {
-        try
-        {
-            long done = bytes == IntPtr.Zero ? 0 : Marshal.ReadInt64(bytes);
-            int percent = total <= 0 ? 0 : (int)Math.Min(99, 100d * done / total);
-            if (percent > lastPercent)
-            {
-                lastPercent = percent;
-                progress?.Report(new JobProgress(percent, current?.Path ?? Path.GetFileName(Info.FilePath)));
-            }
-            return Status;
-        }
-        catch (Exception ex) { return Fail(ex); }
-    }
-
-    public int GetStream(uint index, out INativeOutput? stream, int mode)
-    {
-        stream = null;
-        try
-        {
-            if (Status != 0) return Abort;
-            current = Info.Entries[(int)index];
-            written = 0;
-            if (mode == 0 && !testing)
-            {
-                destination = create!(current);
-                if (destination != null) stream = this;
-            }
-            return 0;
-        }
-        catch (Exception ex) { return Fail(ex); }
-    }
-
-    public int PrepareOperation(int mode) => Status;
-
-    public int Write(IntPtr data, uint size, IntPtr processed)
-    {
-        try
-        {
-            if (Status != 0) return Abort;
-            if (current!.SizeKnown && size > current.Size - written)
-                return Fail(new InvalidDataException($"표시된 용량보다 큰 항목입니다. {current.Path}"));
-            uint remaining = size;
-            while (remaining != 0)
-            {
-                if (Status != 0) return Abort;
-                int length = (int)Math.Min(remaining, output.Length);
-                Marshal.Copy(data, output, 0, length);
-                destination!.Write(output, 0, length);
-                written += length;
-                data = IntPtr.Add(data, length);
-                remaining -= (uint)length;
-            }
-            if (processed != IntPtr.Zero) Marshal.WriteInt32(processed, (int)size);
-            return Status;
-        }
-        catch (Exception ex) { return Fail(ex); }
-    }
-
-    public int SetOperationResult(int result)
-    {
-        try
-        {
-            bool hadStream = destination != null;
-            destination?.Dispose();
-            destination = null;
-            if (result == 9 || (result is 2 or 3 && current?.Encrypted == true))
-                return Fail(new PasswordRequiredException("암호가 맞지 않거나 암호화된 데이터가 손상되었습니다."));
-            if (result == 1) return Fail(new InvalidDataException($"지원하지 않는 압축 방식입니다. {current?.Path}"));
-            if (result != 0 || (hadStream && current!.SizeKnown && written != current.Size))
-                return Fail(new InvalidDataException($"압축 데이터가 손상되었거나 불완전합니다. {current?.Path}"));
-            return Status;
-        }
-        catch (Exception ex) { return Fail(ex); }
-    }
-
-    private void CloseReader()
-    {
-        if (reader == null) return;
-        try { reader.Close(); }
-        finally { Marshal.FinalReleaseComObject(reader); reader = null; }
-    }
+    private InvalidDataException FormatError(Exception? inner = null) => new(source is ReadVolumes
+        ? "분할 압축 파일이 손상되었거나 일부가 없습니다. 모든 조각을 같은 폴더에 모아 주세요."
+        : "지원하지 않는 형식이거나 압축 파일이 손상되었습니다.", inner);
 
     public void Dispose()
     {
-        try { CloseReader(); }
+        try { encryptedZip?.Close(); }
         finally
         {
-            source.Dispose();
-            destination?.Dispose();
+            try { archive?.Dispose(); }
+            finally { source.Dispose(); }
         }
     }
 }

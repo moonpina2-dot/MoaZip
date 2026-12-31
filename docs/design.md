@@ -7,7 +7,7 @@
 | 설치 폴더에서 확인한 구성 | 모아집에서 선택한 구성 |
 |---|---|
 | `Bandizip.exe`, `bz.exe`, `Arkview.x64.exe` | 한 실행 파일이 창, 경로 인수 처리, 텍스트·이미지 미리 보기를 담당한다. |
-| `ark.x64.dll`, `ark.x86.dll`, 관련 LGPL 모듈 | MOA와 7Z 초고속은 MoaEngine이 처리한다. 나머지 형식은 x64 `7z.dll`을 호출한다. 압축 전용 자식 프로세스와 명령줄 암호 전달을 없앴다. |
+| `ark.x64.dll`, `ark.x86.dll`, 관련 LGPL 모듈 | 관리 코드 코덱과 명령줄 기능을 앱에 넣었다. MOA 초고속은 Windows 압축 API를 사용한다. 프로그램 안에서 압축하며 암호는 별도로 입력받는다. |
 | `bdzshl.*`, `data/bzshell.*` | 사용자가 원할 때만 현재 계정의 탐색기 메뉴를 등록한다. 별도 셸 확장 DLL이나 기본 연결 변경이 필요 없다. |
 | `Updater.exe`, `data/webview.x86.dll`, `data/WebView2.x64.dll`, 다국어 리소스 | 한국어 UI와 앱 내부 벡터 그래픽으로 구성했다. 광고, 웹 화면, 자동 업데이트 및 상주 프로그램을 포함하지 않는다. 엔진 업데이트는 새 버전으로 교체해야 한다. |
 
@@ -28,9 +28,9 @@
 
 ## 구현 위치
 
-`engine/`의 MoaEngine은 7Z 초고속과 [MOA](moa-format.md)의 생성, 검사, 임의 위치 읽기를 담당한다. `VerifiedOutput.cs`는 임시 출력 스트림의 연속 쓰기 구간마다 다시 읽은 내용과 CRC를 비교한다. `cli/`의 Moa7z는 WPF 없이 같은 핵심 기능을 호출한다. `src/Associations.cs`는 현재 사용자의 Windows 기본 앱 후보 등록과 설정 열기를 처리한다.
+`engine/`의 MoaEngine은 7Z 초고속과 [MOA](moa-format.md)의 생성, 검사, 임의 위치 읽기를 담당한다. `VerifiedOutput.cs`는 임시 출력 스트림의 연속 쓰기 구간마다 다시 읽은 내용과 CRC를 비교한다. `src/Console/`은 같은 실행 파일에서 화면 없이 핵심 기능을 호출한다. `src/Associations.cs`는 현재 사용자의 Windows 기본 앱 후보 등록과 설정 열기를 처리한다.
 
-`src/Core/Native.cs`에서 7-Zip 네이티브 인터페이스를 연결한다. `Pack.cs`와 `PackVolumes.cs`가 생성과 분할을, `ReadNative.cs`와 `ReadVolumes.cs`가 형식 탐지 및 읽기를 담당한다. `Read.cs`가 경로 유효성과 선택 항목을 처리하고 `ReadStage.cs`가 결과를 게시한다. `Jobs.cs`는 취소, 진행률, 오류와 암호 재입력을 처리한다. WPF 화면과 압축 기능은 분리되어 있다.
+`src/Core/Native.cs`는 Windows 긴 경로를 처리한다. `PackSeven.cs`는 일반 7Z와 암호화 작성을 담당한다. `Pack.cs`와 `PackVolumes.cs`가 생성과 분할을, `ReadNative.cs`와 `ReadVolumes.cs`가 형식 탐지 및 읽기를 담당한다. `Read.cs`가 경로 유효성과 선택 항목을 처리하고 `ReadStage.cs`가 결과를 게시한다. `Jobs.cs`는 취소, 진행률, 오류와 암호 재입력을 처리한다. WPF 화면과 압축 기능은 분리되어 있다.
 
 ## 측정과 제한
 
@@ -38,4 +38,6 @@
 
 1.0.0 검증은 Windows x64 빌드 26300에서 진행했다. 해당 버전의 압축 엔진 테스트 22개와 화면 테스트 13개가 통과했다. 별도로 Windows에서 `MoaZip.exe --extract`를 실행해 .NET이 만든 ZIP을 풀고 종료했다. 사용자 계정의 탐색기 메뉴를 실제로 등록하지 않았으므로 개별 탐색기 환경의 메뉴 배치와 표시는 검증 범위에 포함되지 않는다.
 
-1.1.0의 [7Z·MOA 비교](../benchmarks/7z.md)에는 7-Zip 기본 설정과 빠른 설정을 모두 포함했다. 기본 앱 등록과 설정 호출은 별도 테스트 키와 대체 실행 함수를 사용해 검증했다.
+1.1.0의 [7Z·MOA 비교](../benchmarks/1.1.0.md)에는 7-Zip 기본 설정과 빠른 설정을 모두 포함했다. 기본 앱 등록과 설정 호출은 별도 테스트 키와 대체 실행 함수를 사용해 검증했다.
+
+1.2.0은 실행 파일 한 개로 배포한다. [성능 측정과 검증 기록](../benchmarks/7z.md)에 새 코덱의 차이를 기록했다. Windows 기본 앱 안내는 현재 연결의 소유자를 조회해 사용자가 고른 항목만 추적한다. 윈도우 설정의 선택 항목을 찾지 못하면 확장자를 표시해 직접 선택할 수 있게 한다.

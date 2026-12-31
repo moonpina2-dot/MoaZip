@@ -6,13 +6,14 @@ using static MoaEngine.MoaCodec;
 
 namespace MoaEngine;
 
-/// <summary>Seekable MOA v1 reader. Validates the entire index before accepting an archive.</summary>
+/// <summary>Seekable MOA reader. Validates the entire index before accepting an archive.</summary>
 public sealed class MoaReader : IArchiveReader
 {
     private readonly Stream source;
     private readonly Block[] blocks;
     private readonly long[] offsets;
     private readonly int bufferSize;
+    private readonly bool turbo;
     public IReadOnlyList<ArchiveItem> Entries { get; }
 
     private readonly struct Block(long start, long position, int raw, int size, uint crc, bool reference)
@@ -30,9 +31,12 @@ public sealed class MoaReader : IArchiveReader
         token.ThrowIfCancellationRequested();
         source.Position = 0;
         if (source.Length < Magic.Length) return null;
+        bool turbo = false;
         for (int i = 0; i < Magic.Length; i++)
         {
-            if (source.ReadByte() == Magic[i]) continue;
+            int b = source.ReadByte();
+            if (i == 4 && b == TurboMagic[i]) { turbo = true; continue; }
+            if (b == Magic[i]) continue;
             source.Position = 0;
             if (i >= 4) throw new InvalidDataException("지원하지 않는 MOA 버전이거나 파일이 손상되었습니다.");
             return null;
@@ -47,14 +51,15 @@ public sealed class MoaReader : IArchiveReader
             packed < 1 || packed > length || indexStart < Magic.Length) throw Invalid();
         source.Position = indexStart;
         byte[] index = new byte[length];
-        Decode(source, packed == length ? index : new byte[packed], index, packed, length, crc, token);
+        Decode(source, packed == length ? index : new byte[packed], index, packed, length, crc, turbo, token);
         using var input = new BinaryReader(new MemoryStream(index, false), Utf8);
-        return new MoaReader(source, input, indexStart, token);
+        return new MoaReader(source, input, indexStart, turbo, token);
     }
 
-    private MoaReader(Stream source, BinaryReader input, long indexStart, CancellationToken token)
+    private MoaReader(Stream source, BinaryReader input, long indexStart, bool turbo, CancellationToken token)
     {
         this.source = source;
+        this.turbo = turbo;
         int fileCount = input.ReadInt32(), count = input.ReadInt32();
         var stream = input.BaseStream;
         if (fileCount is < 1 or > MaxFiles || count is < 0 or > MaxBlocks ||
@@ -163,14 +168,15 @@ public sealed class MoaReader : IArchiveReader
             {
                 token.ThrowIfCancellationRequested();
                 var part = blocks[next++];
+                int start = (int)(position - part.Start);
+                int n = (int)Math.Min(left, part.Raw - start);
+                bool readBack = n == part.Raw && VerifiedOutput.Expect(output, n, part.Crc);
                 if (cached != part.Position)
                 {
                     if (source.Position != part.Position) source.Position = part.Position;
-                    Decode(source, packed, raw, part.Size, part.Raw, part.Crc, token);
+                    Decode(source, packed, raw, part.Size, part.Raw, part.Crc, turbo, token, readBack);
                     cached = part.Position;
                 }
-                int start = (int)(position - part.Start);
-                int n = (int)Math.Min(left, part.Raw - start);
                 output?.Write(raw, start, n);
                 position += n;
                 left -= n;

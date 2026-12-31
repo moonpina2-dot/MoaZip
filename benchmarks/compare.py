@@ -1,7 +1,7 @@
-"""Compare Windows 7-Zip and Moa7z on generated data, checking every extraction.
+"""Compare Windows 7-Zip and MoaZip on generated data, checking every extraction.
 
 Examples (from a Windows terminal):
-    python benchmarks/compare.py --7z C:\\tools\\7z.exe --moa C:\\tools\\Moa7z.exe --dataset speed
+    python benchmarks/compare.py --7z C:\\tools\\7z.exe --moa C:\\tools\\MoaZip.exe --dataset speed
     python benchmarks/compare.py --dataset size --report backups.json
 
 The speed test alternates run order. The redundancy test compares sizes and
@@ -100,7 +100,7 @@ def measure(work, expected, variant, seven):
         raise RuntimeError(f"{label} created an empty archive")
     extract = execute(work, [executable, "x", archive.name, "-o" + extracted.name])
     actual = manifest(extracted)
-    # Moa7z adds a directory named after the archive inside the output path.
+    # MoaZip adds a directory named after the archive inside the output path.
     prefix = archive.stem + "/"
     if executable != seven and all(name.startswith(prefix) for name in actual):
         actual = {name[len(prefix):]: value for name, value in actual.items()}
@@ -173,9 +173,9 @@ def benchmark(dataset, args):
 
 
 def main():
-    parser = argparse.ArgumentParser(description="Verify and benchmark Windows 7-Zip and Moa7z.")
+    parser = argparse.ArgumentParser(description="Verify and benchmark Windows 7-Zip and MoaZip.")
     parser.add_argument("--7z", "--sevenzip", dest="seven", default="7z.exe", help="Path to 7z.exe")
-    parser.add_argument("--moa", "--moa7z", default="Moa7z.exe", help="Path to Moa7z.exe")
+    parser.add_argument("--moa", default="MoaZip.exe", help="Path to MoaZip.exe")
     parser.add_argument("--dataset", choices=("speed", "size", "all"), default="all",
                         help="speed: eight JSONL logs; size: twelve copies of a 40 MiB random file")
     parser.add_argument("--trials", type=int, default=3, help="Trials per speed variant (default: 3)")

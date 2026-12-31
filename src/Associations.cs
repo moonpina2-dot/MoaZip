@@ -3,8 +3,12 @@ using System.Collections.Generic;
 using System.ComponentModel;
 using System.Diagnostics;
 using System.IO;
+using System.Linq;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
+using System.Text;
+using System.Threading;
+using System.Threading.Tasks;
 using Microsoft.Win32;
 
 [assembly: InternalsVisibleTo("MoaZip.UI")]
@@ -12,11 +16,13 @@ using Microsoft.Win32;
 namespace MoaZip;
 
 internal enum Registration { Missing, Current, Outdated }
+internal enum DefaultApp { Other, Bandizip, MoaZip }
 
 // Register a candidate for this user. Windows alone chooses which app opens a file.
 // The registry root and shell callbacks are injectable for isolated Windows tests.
 internal sealed class Associations(RegistryKey user, string executable, Action notify,
-    Action<string> launch, bool supportsAppPage)
+    Action<string> launch, bool supportsAppPage, Func<string, DefaultApp>? resolve = null,
+    Func<string, CancellationToken, Task<bool>>? navigate = null)
 {
     private const string Name = "모아집";
     private const string Registered = @"Software\RegisteredApplications";
@@ -32,7 +38,48 @@ internal sealed class Associations(RegistryKey user, string executable, Action n
     public static Associations ForCurrentUser() => new(Registry.CurrentUser, Desktop.Executable,
         () => SHChangeNotify(0x08000000, 0, IntPtr.Zero, IntPtr.Zero), // SHCNE_ASSOCCHANGED, SHCNF_IDLIST
         uri => Process.Start(new ProcessStartInfo(uri) { UseShellExecute = true })?.Dispose(),
-        SupportsAppPage());
+        SupportsAppPage(), EffectiveDefault, DefaultChooser.OpenAsync);
+
+    [DllImport("shlwapi.dll", CharSet = CharSet.Unicode, ExactSpelling = true)]
+    private static extern int AssocQueryStringW(uint flags, uint kind, string extension, string? verb,
+        StringBuilder value, ref uint length);
+
+    // Query Windows' effective association, which can differ from the class
+    // registered directly on an extension. Do not infer ownership from candidates.
+    internal static DefaultApp EffectiveDefault(string extension)
+    {
+        string Query(uint kind)
+        {
+            var buffer = new StringBuilder(512);
+            uint length = (uint)buffer.Capacity;
+            int hr = AssocQueryStringW(0, kind, extension, null, buffer, ref length);
+            if (hr != 0 && length > buffer.Capacity && length <= 32768)
+            {
+                buffer.EnsureCapacity((int)length);
+                hr = AssocQueryStringW(0, kind, extension, null, buffer, ref length);
+            }
+            return hr == 0 ? buffer.ToString() : "";
+        }
+        var owner = Classify(Query(20)); // ASSOCSTR_PROGID
+        return owner != DefaultApp.Other ? owner : Classify(Query(2)); // ASSOCSTR_EXECUTABLE
+    }
+
+    internal static DefaultApp Classify(string value)
+    {
+        const StringComparison comparison = StringComparison.OrdinalIgnoreCase;
+        if (value.StartsWith("Bandizip.", comparison) || value.EndsWith(@"\Bandizip.exe", comparison))
+            return DefaultApp.Bandizip;
+        if (value.Equals(ProgId, comparison) || value.EndsWith(@"\MoaZip.exe", comparison) ||
+            value.Equals("MoaZip.exe", comparison))
+            return DefaultApp.MoaZip;
+        return DefaultApp.Other;
+    }
+
+    public DefaultApp Owner(string extension) => resolve?.Invoke(extension) ?? DefaultApp.Other;
+
+    internal Task<bool> OpenChooser(string extension, CancellationToken token) =>
+        supportsAppPage && navigate != null && Owner(extension) == DefaultApp.Bandizip
+            ? navigate(extension, token) : Task.FromResult(false);
 
     private static bool SupportsAppPage()
     {
@@ -89,6 +136,10 @@ internal sealed class Associations(RegistryKey user, string executable, Action n
                 if (value != null && (entry.Key != Registered || matches)) found = true;
                 if (!matches) complete = false;
             }
+            foreach (var ext in Desktop.RetiredExtensions)
+                if (Read(Capabilities + @"\FileAssociations", ext) != null ||
+                    Read(Classes + ext + @"\OpenWithProgids", ProgId) != null)
+                    return Registration.Outdated;
             return complete ? Registration.Current : found ? Registration.Outdated : Registration.Missing;
         }
     }
@@ -109,6 +160,13 @@ internal sealed class Associations(RegistryKey user, string executable, Action n
                 {
                     using var key = user.CreateSubKey(entry.Key);
                     key.SetValue(entry.Name, entry.Value, RegistryValueKind.String);
+                }
+                // Upgrade an older installation's own advertised formats only.
+                using var formats = user.OpenSubKey(Capabilities + @"\FileAssociations", true);
+                foreach (var ext in Desktop.RetiredExtensions)
+                {
+                    formats?.DeleteValue(ext, false);
+                    RemoveCandidate(ext);
                 }
             }
             catch
@@ -145,16 +203,18 @@ internal sealed class Associations(RegistryKey user, string executable, Action n
             using var apps = user.OpenSubKey(Registered, true);
             apps?.DeleteValue(Name, false);
         }
-        foreach (var ext in Desktop.Extensions)
-        {
-            // Keep the extension's default value and all other handlers intact.
-            string key = Classes + ext + @"\OpenWithProgids";
-            if (Read(key, ProgId) == null) continue;
-            using var choices = user.OpenSubKey(key, true);
-            choices?.DeleteValue(ProgId, false);
-        }
+        foreach (var ext in Desktop.Extensions.Concat(Desktop.RetiredExtensions)) RemoveCandidate(ext);
         user.DeleteSubKeyTree(Capabilities, false);
         user.DeleteSubKeyTree(Handler, false);
         notify();
+    }
+
+    private void RemoveCandidate(string extension)
+    {
+        // Keep the extension's default value and all other handlers intact.
+        string key = Classes + extension + @"\OpenWithProgids";
+        if (Read(key, ProgId) == null) return;
+        using var choices = user.OpenSubKey(key, true);
+        choices?.DeleteValue(ProgId, false);
     }
 }

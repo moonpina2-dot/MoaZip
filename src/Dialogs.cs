@@ -1,5 +1,9 @@
 using System;
 using System.IO;
+using System.Collections.Generic;
+using System.Linq;
+using System.Threading;
+using System.Windows.Threading;
 using System.Text;
 using System.Windows;
 using System.Windows.Controls;
@@ -102,12 +106,14 @@ public partial class MainWindow
         title.VerticalAlignment = VerticalAlignment.Center;
         header.Children.Add(title);
         panel.Children.Add(header);
-        panel.Children.Add(Note($"ZIP, 7Z, MOA 등 {Desktop.Extensions.Count}개 확장자에 모아집을 연결할 수 있습니다.\nWindows 설정에서 원하는 확장자마다 모아집을 선택하세요."));
+        panel.Children.Add(Note("Windows 설정에서 확장자별로 모아집을 선택하세요.\n이 창으로 돌아오면 실제로 바뀐 연결을 다시 확인합니다."));
 
+        var guide = new StackPanel();
+        panel.Children.Add(guide);
         var actions = new WrapPanel();
         var open = new MoaButton
         {
-            Name = "OpenDefaultApps", Style = Resource<Style>("Primary"), Height = 38,
+            Name = "OpenDefaultApps", Height = 38,
             Glyph = Geometry.Parse("M14,3 H21 V10 M21,3 L11,13 M9,5 H4 V20 H19 V15"),
             Padding = new Thickness(16, 0, 16, 0), Margin = new Thickness(0, 0, 8, 4)
         };
@@ -132,9 +138,9 @@ public partial class MainWindow
             badge.Background = state == Registration.Outdated ? Brushes.MistyRose : Resource<Brush>("Soft");
             open.Content = state switch
             {
-                Registration.Current => "기본 앱 설정 열기",
-                Registration.Outdated => "등록 갱신하고 설정 열기",
-                _ => "등록하고 기본 앱 설정 열기"
+                Registration.Current => $"전체 {Desktop.Extensions.Count}개 형식 설정",
+                Registration.Outdated => "전체 형식 등록 갱신 및 설정",
+                _ => "전체 형식 등록 및 설정"
             };
             remove.Visibility = VisibleWhen(state != Registration.Missing);
             hint.Foreground = Resource<Brush>("Dull");
@@ -164,8 +170,9 @@ public partial class MainWindow
             }
         }
 
-        open.Click += (_, _) => ChangeRegistration(apps.RegisterAndOpen);
-        remove.Click += (_, _) => ChangeRegistration(apps.Remove);
+        Action endGuide = AddBandizipGuide(dialog, guide, apps, ChangeRegistration);
+        open.Click += (_, _) => ChangeRegistration(() => { endGuide(); apps.RegisterAndOpen(); });
+        remove.Click += (_, _) => ChangeRegistration(() => { endGuide(); apps.Remove(); });
         Refresh();
         panel.Children.Add(Divider());
         panel.Children.Add(Note("파일 탐색기", true));
@@ -208,13 +215,205 @@ public partial class MainWindow
         product.Foreground = Resource<Brush>("Ink");
         product.Margin = new Thickness(0, 0, 0, 5);
         about.Children.Add(product);
-        var engine = Note("MoaEngine  ·  Zstandard 1.6.0  ·  libdeflate 1.27  ·  7-Zip 26.07");
+        var engine = Note("모아집 압축 엔진  ·  MoaEngine");
         engine.FontSize = 12;
         engine.Margin = new Thickness(0, 0, 4, 0);
         about.Children.Add(engine);
         bottom.Children.Add(about);
         panel.Children.Add(bottom);
         return dialog;
+    }
+
+    // Windows owns the default chooser. The checklist only tracks selected
+    // Bandizip associations, independently of the full list in Windows Settings.
+    private static Action AddBandizipGuide(Window dialog, Panel parent, Associations apps, Action<Action> change)
+    {
+        var panel = new StackPanel();
+        parent.Children.Add(new Border
+        {
+            Background = new SolidColorBrush(Color.FromRgb(247, 248, 254)),
+            BorderBrush = Resource<Brush>("Line"), BorderThickness = new Thickness(1),
+            CornerRadius = new CornerRadius(10), Padding = new Thickness(14, 10, 10, 12),
+            Margin = new Thickness(0, 2, 0, 14), Child = panel
+        });
+        var header = new DockPanel();
+        var refresh = new MoaButton
+        {
+            Name = "RefreshOwners", Content = "새로 고침", Style = Resource<Style>("Bare"), Height = 30,
+            Glyph = Geometry.Parse("M4,8 A9,9 0 1 1 4,16 M4,2 V9 H11")
+        };
+        var all = new CheckBox { Name = "SelectAllBandizip", Content = "전체 선택", Margin = new Thickness(0, 0, 6, 0) };
+        var title = new TextBlock { Name = "GuideStatus", VerticalAlignment = VerticalAlignment.Center, FontWeight = FontWeights.SemiBold };
+        DockPanel.SetDock(refresh, Dock.Right);
+        DockPanel.SetDock(all, Dock.Right);
+        header.Children.Add(refresh);
+        header.Children.Add(all);
+        header.Children.Add(title);
+        panel.Children.Add(header);
+        var formats = new WrapPanel { Name = "BandizipFormats", Margin = new Thickness(0, 6, 0, 8), ItemHeight = 27, ItemWidth = 86 };
+        panel.Children.Add(formats);
+        var buttons = new WrapPanel();
+        var start = new MoaButton
+        {
+            Name = "StartGuide", Style = Resource<Style>("Primary"), Height = 36,
+            Padding = new Thickness(14, 0, 14, 0), Margin = new Thickness(0, 0, 8, 0)
+        };
+        var stop = new MoaButton { Name = "StopGuide", Content = "안내 종료", Margin = new Thickness(0, 0, 12, 0) };
+        var pin = new CheckBox { Name = "PinGuide", Content = "항상 위에 표시" };
+        pin.Click += (_, _) => dialog.Topmost = pin.IsChecked == true;
+        buttons.Children.Add(start);
+        buttons.Children.Add(stop);
+        buttons.Children.Add(pin);
+        panel.Children.Add(buttons);
+        var tip = Note("");
+        tip.Margin = new Thickness(0, 8, 0, 0);
+        panel.Children.Add(tip);
+
+        var excluded = new HashSet<string>();
+        string[]? targets = null;
+        var timer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(2) };
+        string[] available = Array.Empty<string>();
+        CancellationTokenSource? navigation = null;
+        string? pending = null;
+        bool manual = false;
+
+        void StopNavigation()
+        {
+            navigation?.Cancel();
+            navigation?.Dispose();
+            navigation = null;
+            pending = null;
+        }
+
+        async void ShowChooser(string extension)
+        {
+            if (pending == extension) return;
+            StopNavigation();
+            pending = extension;
+            navigation = new CancellationTokenSource();
+            var token = navigation.Token;
+            bool opened;
+            try { opened = await apps.OpenChooser(extension, token); }
+            catch (Exception) { opened = false; }
+            if (token.IsCancellationRequested) return;
+            if (!opened)
+            {
+                manual = true;
+                tip.Text = $"Windows 설정에서 {extension} 항목을 선택하고 모아집으로 지정하세요.";
+            }
+        }
+
+        void Selection()
+        {
+            int selected = available.Count(ext => !excluded.Contains(ext));
+            all.IsChecked = selected == 0 ? false : selected == available.Length ? true : null;
+            start.Content = $"선택한 {selected}개 변경 안내 시작";
+            start.IsEnabled = selected > 0;
+        }
+
+        void Update()
+        {
+            bool active = targets != null;
+            stop.Visibility = VisibleWhen(active);
+            formats.Children.Clear();
+            if (targets == null)
+            {
+                available = Desktop.Extensions.Where(ext => apps.Owner(ext) == DefaultApp.Bandizip)
+                    .OrderBy(ext => ext, StringComparer.Ordinal).ToArray();
+                bool any = available.Length > 0;
+                if (!any)
+                {
+                    pin.IsChecked = false;
+                    dialog.Topmost = false;
+                }
+                all.Visibility = formats.Visibility = buttons.Visibility = tip.Visibility = VisibleWhen(any);
+                title.Text = any ? $"반디집으로 열리는 형식  {available.Length}개" : "반디집에 연결된 지원 형식이 없습니다.";
+                foreach (var ext in available)
+                {
+                    var check = new CheckBox { Content = ext, IsChecked = !excluded.Contains(ext) };
+                    if (ext == ".001") check.ToolTip = "MOA, ZIP, 7Z의 첫 번째 분할 파일을 지원합니다.";
+                    check.Click += (_, _) =>
+                    {
+                        if (check.IsChecked == true) excluded.Remove(ext); else excluded.Add(ext);
+                        Selection();
+                    };
+                    formats.Children.Add(check);
+                }
+                start.Visibility = Visibility.Visible;
+                tip.Text = "Windows에서 형식마다 모아집을 선택하세요. 가능한 경우 다음 선택 창을 자동으로 엽니다.";
+                Selection();
+                return;
+            }
+
+            int done = 0, left = 0;
+            string? next = null;
+            foreach (var ext in targets)
+            {
+                var owner = apps.Owner(ext);
+                if (owner == DefaultApp.MoaZip) done++;
+                if (owner == DefaultApp.Bandizip) { left++; next ??= ext; }
+                formats.Children.Add(new TextBlock
+                {
+                    Text = (owner == DefaultApp.MoaZip ? "✓  " : owner == DefaultApp.Bandizip ? "•  " : "–  ") + ext,
+                    Foreground = Resource<Brush>(owner == DefaultApp.MoaZip ? "Good" : owner == DefaultApp.Bandizip ? "Accent" : "Dull"),
+                    VerticalAlignment = VerticalAlignment.Center,
+                    ToolTip = owner == DefaultApp.MoaZip ? "모아집" : owner == DefaultApp.Bandizip ? "반디집" : "다른 앱 또는 연결 없음"
+                });
+            }
+            int other = targets.Length - done - left;
+            title.Text = $"모아집 {done}개  ·  반디집 {left}개 남음" + (other > 0 ? $"  ·  기타 {other}개" : "");
+            all.Visibility = Visibility.Collapsed;
+            start.Content = "Windows 설정 다시 열기";
+            start.Visibility = VisibleWhen(left > 0);
+            start.IsEnabled = true;
+            if (next == null)
+            {
+                timer.Stop();
+                StopNavigation();
+                tip.Text = done == targets.Length ? "선택한 모든 형식이 모아집에 연결되었습니다." :
+                    "선택한 형식 중 반디집으로 열리는 항목이 없습니다.";
+                return;
+            }
+            tip.Text = manual ? $"Windows 설정에서 {next} 항목을 선택하고 모아집으로 지정하세요." :
+                $"다음 형식은 {next}입니다. Windows에서 모아집을 선택하고 기본값으로 설정하세요.";
+            if (!manual) ShowChooser(next);
+        }
+
+        void End()
+        {
+            timer.Stop();
+            StopNavigation();
+            targets = null;
+            pin.IsChecked = false;
+            dialog.Topmost = false;
+            Update();
+        }
+
+        all.Click += (_, _) =>
+        {
+            foreach (string ext in available)
+                if (all.IsChecked == true) excluded.Remove(ext); else excluded.Add(ext);
+            Update();
+        };
+        start.Click += (_, _) => change(() =>
+        {
+            var chosen = targets ?? available.Where(ext => !excluded.Contains(ext) &&
+                apps.Owner(ext) == DefaultApp.Bandizip).ToArray();
+            if (chosen.Length == 0) { Update(); return; }
+            StopNavigation();
+            manual = false;
+            apps.RegisterAndOpen();
+            targets = chosen;
+            timer.Start();
+            Update();
+        });
+        refresh.Click += (_, _) => Update();
+        stop.Click += (_, _) => End();
+        timer.Tick += (_, _) => Update();
+        dialog.Activated += (_, _) => Update();
+        dialog.Closed += (_, _) => { timer.Stop(); StopNavigation(); };
+        Update();
+        return End;
     }
 
     private void Help(object sender, RoutedEventArgs e)

@@ -58,9 +58,16 @@ internal static class AssociationTests
             Read(zip + @"\OpenWithProgids", "Other.Zip") == "" && Read(registered, "Other") == "Existing";
 
         var launches = new List<string>();
+        var pickers = new List<string>();
         int notifications = 0;
         string exe = Desktop.Executable;
-        var apps = new Associations(root, exe, () => notifications++, launches.Add, true);
+        string[] bandizip = { ".7z", ".rar", ".tar", ".tgz", ".bz2", ".xz", ".gz", ".zst" };
+        var owners = bandizip.ToDictionary(ext => ext, _ => DefaultApp.Bandizip);
+        owners[".zip"] = DefaultApp.MoaZip;
+        owners[".unrelated"] = DefaultApp.Bandizip; // Unsupported even though Bandizip owns it.
+        var apps = new Associations(root, exe, () => notifications++, launches.Add, true,
+            ext => owners.TryGetValue(ext, out var app) ? app : DefaultApp.Other,
+            (ext, token) => { pickers.Add(ext); return Task.FromResult(true); });
         var dialog = owner.SettingsDialog(apps, false, enabled => Desktop.SetMenu(root, enabled));
         dialog.WindowStartupLocation = WindowStartupLocation.Manual;
         dialog.ShowActivated = dialog.ShowInTaskbar = false;
@@ -75,8 +82,24 @@ internal static class AssociationTests
             var remove = Control<Button>("RemoveRegistration");
             var status = Control<TextBlock>("RegistrationStatus");
             var explorer = Control<CheckBox>("ExplorerMenu");
+            var guide = Control<Button>("StartGuide");
+            var stop = Control<Button>("StopGuide");
+            var refresh = Control<Button>("RefreshOwners");
+            var pin = Control<CheckBox>("PinGuide");
+            var choices = Control<WrapPanel>("BandizipFormats");
+            var count = Control<TextBlock>("GuideStatus");
+            Check(Associations.Classify("Bandizip.7z") == DefaultApp.Bandizip &&
+                  Associations.Classify(@"Applications\BANDIZIP.exe") == DefaultApp.Bandizip &&
+                  Associations.Classify(@"C:\Tools\Bandizip.exe") == DefaultApp.Bandizip &&
+                  Associations.Classify(@"Applications\MoaZip.exe") == DefaultApp.MoaZip &&
+                  Associations.Classify("MoaZip.Archive") == DefaultApp.MoaZip &&
+                  Associations.Classify("BandizipBackup.exe") == DefaultApp.Other,
+                  "Recognize Windows default handlers by ProgID and program name");
             Check(open.IsVisible && !remove.IsVisible && status.Text == "미등록" && Read(moaMenu) == null &&
                   apps.State == Registration.Missing && launches.Count == 0 && notifications == 0, "Settings start without side effects");
+            Check(choices.Children.Count == bandizip.Length && choices.Children.OfType<CheckBox>()
+                .All(c => bandizip.Contains((string)c.Content) && c.IsChecked == true),
+                "Preselect supported Bandizip extensions only");
             if (snapshots != null)
             {
                 var body = (Border)dialog.Content;
@@ -88,7 +111,14 @@ internal static class AssociationTests
                 encoder.Save(file);
             }
 
-            open.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            var rar = choices.Children.OfType<CheckBox>().Single(c => (string)c.Content == ".rar");
+            rar.IsChecked = false;
+            rar.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            pin.IsChecked = true;
+            pin.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            Check(pin.IsVisible && dialog.Topmost && guide.Content.ToString().Contains("7개"),
+                "Pin the selected formats before opening Windows Settings");
+            guide.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
             dialog.UpdateLayout();
             Check(apps.State == Registration.Current && status.Text == "후보 등록됨" && remove.IsVisible &&
                   launches.Single() == deepLink && notifications == 1 && Read(moaMenu) == null &&
@@ -99,6 +129,28 @@ internal static class AssociationTests
                 Read(capabilities + @"\FileAssociations", ext) == "MoaZip.Archive" &&
                 Read(@"Software\Classes\" + ext + @"\OpenWithProgids", "MoaZip.Archive") == ""),
                 "All archive types offered without replacing defaults");
+            Check(stop.IsVisible && choices.Children.Count == 7 && count.Text.Contains("반디집 7개") &&
+                choices.Children.OfType<TextBlock>().All(c => !c.Text.Contains(".rar")), "Track chosen file types only");
+            Check(pickers.SequenceEqual(new[] { ".7z" }), "Only the first pending extension is opened");
+            const string group = "SystemSettings_DefaultApps_App_User_모아집.7zDefaultAssociation_ButtonEntityItem";
+            Check(DefaultChooser.Matches(group, ".7z, 반디집", ".7z") &&
+                !DefaultChooser.Matches(group, ".7zip, 반디집", ".7z") &&
+                !DefaultChooser.Matches(group.Replace("모아집", "Other"), ".7z, 반디집", ".7z"),
+                "Only match MoaZip settings and the exact extension row");
+            owners[".7z"] = DefaultApp.MoaZip;
+            owners[".tgz"] = DefaultApp.Other;
+            refresh.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            Check(count.Text.Contains("모아집 1개") && count.Text.Contains("반디집 5개") &&
+                  count.Text.Contains("기타 1개") && launches.Count == 1 && Preserved(),
+                  "Progress reflects verified effective defaults, not the launch count");
+            Check(pickers.SequenceEqual(new[] { ".7z", ".bz2" }), "Advance once the selected default changes");
+            stop.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            dialog.UpdateLayout();
+            Check(!stop.IsVisible && !dialog.Topmost && choices.Children.Count == 6 && notifications == 1 &&
+                  launches.Count == 1 && Preserved(), "Cancel guide without changing defaults or reopening Settings");
+            foreach (var ext in bandizip) owners[ext] = DefaultApp.MoaZip;
+            refresh.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            Check(choices.Children.Count == 0 && !guide.IsVisible && open.IsVisible, "No migration action when all handlers changed");
             explorer.IsChecked = true;
             explorer.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
             open.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
@@ -136,6 +188,24 @@ internal static class AssociationTests
             explorer.IsChecked = false;
             explorer.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
             Check(Read(moaMenu) == null && Read(zipMenu) == null && Preserved(), "Remove context menu independently");
+            if (Desktop.RetiredExtensions.FirstOrDefault() is string old)
+            {
+                const string formats = capabilities + @"\FileAssociations";
+                var candidates = @"Software\Classes\" + old + @"\OpenWithProgids";
+                moved.RegisterAndOpen();
+                using (var item = root.CreateSubKey(formats)) item.SetValue(old, "MoaZip.Archive");
+                using (var item = root.CreateSubKey(candidates))
+                {
+                    item.SetValue("MoaZip.Archive", "");
+                    item.SetValue("Other.Handler", "");
+                }
+                Check(moved.State == Registration.Outdated, "Recognize retired archive candidates");
+                moved.RegisterAndOpen();
+                Check(moved.State == Registration.Current && Read(formats, old) == null &&
+                      Read(candidates, "MoaZip.Archive") == null && Read(candidates, "Other.Handler") == "" &&
+                      Preserved(), "Clean up only MoaZip's retired candidates when updating");
+                moved.Remove();
+            }
         }
         finally { dialog.Close(); }
     }

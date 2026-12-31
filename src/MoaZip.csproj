@@ -10,14 +10,35 @@
     <AssemblyTitle>모아집</AssemblyTitle>
     <ApplicationIcon>Assets/MoaZip.ico</ApplicationIcon>
     <Product>모아집</Product>
-    <Version>1.1.0</Version>
+    <Version>1.2.0</Version>
+    <GenerateSupportedRuntime>false</GenerateSupportedRuntime>
+    <StartupObject>MoaZip.Bootstrap</StartupObject>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <AutoGenerateBindingRedirects>false</AutoGenerateBindingRedirects>
+    <GenerateBindingRedirectsOutputType>false</GenerateBindingRedirectsOutputType>
     <DebugType Condition="'$(Configuration)' != 'Release'">embedded</DebugType>
     <DebugType Condition="'$(Configuration)' == 'Release'">none</DebugType>
     <RestorePackagesWithLockFile>true</RestorePackagesWithLockFile>
   </PropertyGroup>
   <ItemGroup>
-    <ProjectReference Include="../engine/MoaEngine.csproj" />
-    <None Include="../vendor/7zip/7z.dll" Link="7z.dll" CopyToOutputDirectory="PreserveNewest" />
-    <None Include="../vendor/7zip/License.txt" Link="7-Zip-License.txt" CopyToOutputDirectory="PreserveNewest" />
+    <Compile Include="../engine/*.cs" Link="Engine/%(Filename)%(Extension)" />
+    <Reference Include="System.IO.Compression" />
+    <PackageReference Include="SharpCompress" Version="0.50.12" />
+    <PackageReference Include="System.Memory" Version="4.6.3" />
+    <PackageReference Include="System.Threading.Tasks.Extensions" Version="4.6.3" />
+    <PackageReference Include="SharpZipLib" Version="1.4.2" />
+    <PackageReference Include="ZstdSharp.Port" Version="0.8.7" />
   </ItemGroup>
+  <!-- Keep the managed codecs inside MoaZip.exe. No native payload or file extraction. -->
+  <Target Name="BundleManagedCodecs" AfterTargets="ResolveReferences" BeforeTargets="PrepareResources">
+    <ItemGroup>
+      <_Codec Include="@(ReferenceCopyLocalPaths)" Condition="'%(ReferenceCopyLocalPaths.Extension)' == '.dll' and '%(ReferenceCopyLocalPaths.NuGetPackageId)' != ''" />
+      <EmbeddedResource Include="@(_Codec)">
+        <LogicalName>Codecs.%(Filename)%(Extension)</LogicalName>
+        <WithCulture>false</WithCulture>
+        <Type>Non-Resx</Type>
+      </EmbeddedResource>
+      <ReferenceCopyLocalPaths Remove="@(_Codec)" />
+    </ItemGroup>
+  </Target>
 </Project>

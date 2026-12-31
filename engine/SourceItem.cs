@@ -18,7 +18,7 @@ public sealed class SourceItem
 
     // Validate the opened handle, not a second path lookup before opening.
     // Do not follow a reparse point substituted for the file after scanning.
-    internal FileStream OpenRead()
+    public FileStream OpenRead()
     {
         const uint GenericRead = 0x80000000, OpenReparsePoint = 0x00200000;
         var handle = CreateFileW(Path, GenericRead, FileShare.Read, IntPtr.Zero, FileMode.Open,

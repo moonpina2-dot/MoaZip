@@ -1,54 +1,86 @@
 using System;
-using System.Runtime.InteropServices;
+using System.IO;
+using System.IO.Compression;
 
 namespace MoaEngine;
 
-// libdeflate operates on whole buffers. Pin disjoint regions of the batch for
-// the duration of each native call, without copying or allocating per file.
-internal static unsafe class Deflate
+internal static class Deflate
 {
-    private const DllImportSearchPath Search = DllImportSearchPath.AssemblyDirectory | DllImportSearchPath.System32;
+    // Slicing-by-eight for the reflected ZIP CRC-32 polynomial. Keep the
+    // lookup tables together (8 KiB) and walk each caller-owned span once.
+    private static readonly uint[] Lookup = CreateTable();
 
-    [DllImport("libdeflate.dll", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
-    [DefaultDllImportSearchPaths(Search)]
-    private static extern uint libdeflate_crc32(uint crc, byte* data, UIntPtr length);
-
-    [DllImport("libdeflate.dll", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
-    [DefaultDllImportSearchPaths(Search)]
-    private static extern IntPtr libdeflate_alloc_compressor(int level);
-
-    [DllImport("libdeflate.dll", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
-    [DefaultDllImportSearchPaths(Search)]
-    internal static extern void libdeflate_free_compressor(IntPtr compressor);
-
-    [DllImport("libdeflate.dll", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
-    [DefaultDllImportSearchPaths(Search)]
-    private static extern UIntPtr libdeflate_deflate_compress(IntPtr compressor, byte* source,
-        UIntPtr length, byte* destination, UIntPtr capacity);
-
-    internal static IntPtr NewCompressor()
+    private static uint[] CreateTable()
     {
-        IntPtr result = libdeflate_alloc_compressor(1);
-        return result == IntPtr.Zero ? throw new OutOfMemoryException() : result;
+        var table = new uint[8 * 256];
+        for (uint i = 0; i < 256; i++)
+        {
+            uint c = i;
+            for (int slice = 0; slice < 8; slice++)
+            {
+                for (int bit = 0; bit < 8; bit++)
+                    c = (c >> 1) ^ ((c & 1) != 0 ? 0xedb88320u : 0);
+                table[slice * 256 + i] = c;
+            }
+        }
+        return table;
     }
 
     internal static uint Crc32(uint crc, byte[] data, int count) => Crc32(crc, data, 0, count);
 
-    internal static uint Crc32(uint crc, byte[] data, int offset, int count)
+    internal static unsafe uint Crc32(uint crc, byte[] data, int offset, int count)
     {
         if (count < 0 || offset < 0 || offset > data.Length - count)
             throw new ArgumentOutOfRangeException(nameof(count));
         if (count == 0) return crc;
-        fixed (byte* ptr = &data[offset]) return libdeflate_crc32(crc, ptr, (UIntPtr)(uint)count);
+        fixed (uint* table = Lookup)
+        fixed (byte* first = &data[offset])
+        {
+            byte* p = first;
+            crc = ~crc;
+            while (count >= 8)
+            {
+                uint a = *(uint*)p ^ crc, b = *(uint*)(p + 4);
+                crc = table[1792 + (byte)a] ^ table[1536 + (byte)(a >> 8)] ^
+                      table[1280 + (byte)(a >> 16)] ^ table[1024 + (a >> 24)] ^
+                      table[768 + (byte)b] ^ table[512 + (byte)(b >> 8)] ^
+                      table[256 + (byte)(b >> 16)] ^ table[b >> 24];
+                p += 8;
+                count -= 8;
+            }
+            while (count-- > 0) crc = table[(byte)(crc ^ *p++)] ^ (crc >> 8);
+            return ~crc;
+        }
     }
 
-    internal static int Compress(IntPtr compressor, byte[] source, byte[] destination, int offset, int count)
+    // Limit each job to its input-sized output region. For incompressible
+    // data, keep the raw bytes without allocating a larger scratch buffer.
+    internal static int Compress(byte[] source, byte[] destination, int offset, int count)
     {
-        if (count <= 0 || offset < 0 || offset > source.Length - count || offset > destination.Length - count)
-            throw new ArgumentOutOfRangeException(nameof(count));
-        // A zero return means the stream couldn't get smaller. Store it as Copy.
-        fixed (byte* input = &source[offset], output = &destination[offset])
-            return (int)libdeflate_deflate_compress(compressor, input, (UIntPtr)(uint)count,
-                output, (UIntPtr)(uint)(count - 1)).ToUInt32();
+        if (count < 8) return 0;
+        using var sink = new Slice(destination, offset, count);
+        using (var encoder = new DeflateStream(sink, CompressionLevel.Fastest, true))
+            encoder.Write(source, offset, count);
+        return sink.Used < count ? sink.Used : 0;
+    }
+
+    private sealed class Slice(byte[] destination, int start, int capacity) : Stream
+    {
+        internal int Used { get; private set; }
+        public override void Write(byte[] buffer, int offset, int count)
+        {
+            if (count > capacity - Used) { Used = capacity; return; }
+            Buffer.BlockCopy(buffer, offset, destination, start + Used, count);
+            Used += count;
+        }
+        public override bool CanRead => false;
+        public override bool CanWrite => true;
+        public override bool CanSeek => false;
+        public override long Length => Used;
+        public override long Position { get => Used; set => throw new NotSupportedException(); }
+        public override void Flush() { }
+        public override void SetLength(long value) => throw new NotSupportedException();
+        public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
+        public override int Read(byte[] buffer, int offset, int count) => throw new NotSupportedException();
     }
 }

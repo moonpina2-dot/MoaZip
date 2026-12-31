@@ -15,7 +15,6 @@ public sealed class SevenZipReader : IArchiveReader
 {
     private const int MaxHeader = 64 << 20;
     private const int MaxItems = 1_000_000;
-    private const int BufferedLimit = 32 << 20;
     private const int Chunk = 1 << 20;
     private readonly Stream source;
     private readonly Folder[] folders;
@@ -320,8 +319,7 @@ public sealed class SevenZipReader : IArchiveReader
             if (folder >= 0) total = checked(total + folders[folder].Size);
         }
         int previous = -1;
-        byte[] packed = Array.Empty<byte>(), output = Array.Empty<byte>();
-        using var decoder = new Inflate();
+        byte[] output = Array.Empty<byte>();
         for (int i = 0; i < count; i++)
         {
             token.ThrowIfCancellationRequested();
@@ -344,44 +342,25 @@ public sealed class SevenZipReader : IArchiveReader
             if (number < 0) { Report(0); continue; }
             Folder folder = folders[number];
             if (source.Position != folder.Offset) source.Position = folder.Offset;
-            uint crc;
-            if (folder.Deflated && folder.Packed <= BufferedLimit && folder.Size <= BufferedLimit)
+            bool readBack = VerifiedOutput.Expect(destination, folder.Size, folder.Crc);
+            Ensure(ref output, (int)Math.Min(Chunk, folder.Size));
+            using var slice = new PackedStream(source, folder.Packed, token);
+            using var zip = folder.Deflated ? new DeflateStream(slice, CompressionMode.Decompress, true) : null;
+            Stream data = zip ?? (Stream)slice;
+            long left = folder.Size;
+            uint crc = 0;
+            while (left > 0)
             {
-                int size = (int)folder.Size;
-                Ensure(ref packed, (int)folder.Packed);
-                Ensure(ref output, size);
-                ReadBytes(source, packed, (int)folder.Packed, token);
-                decoder.Decompress(packed, (int)folder.Packed, output, size);
-                crc = Deflate.Crc32(0, output, size);
-                for (int offset = 0; offset < size; offset += Chunk)
-                {
-                    token.ThrowIfCancellationRequested();
-                    int length = Math.Min(Chunk, size - offset);
-                    destination?.Write(output, offset, length);
-                    Report(length);
-                }
+                token.ThrowIfCancellationRequested();
+                int read = data.Read(output, 0, (int)Math.Min(Chunk, left));
+                if (read <= 0) throw Invalid();
+                if (!readBack) crc = Deflate.Crc32(crc, output, read);
+                destination?.Write(output, 0, read);
+                left -= read;
+                Report(read);
             }
-            else
-            {
-                Ensure(ref output, (int)Math.Min(Chunk, folder.Size));
-                using var slice = new PackedStream(source, folder.Packed, token);
-                using var zip = folder.Deflated ? new DeflateStream(slice, CompressionMode.Decompress, true) : null;
-                Stream data = zip ?? (Stream)slice;
-                long left = folder.Size;
-                crc = 0;
-                while (left > 0)
-                {
-                    token.ThrowIfCancellationRequested();
-                    int read = data.Read(output, 0, (int)Math.Min(Chunk, left));
-                    if (read <= 0) throw Invalid();
-                    crc = Deflate.Crc32(crc, output, read);
-                    destination?.Write(output, 0, read);
-                    left -= read;
-                    Report(read);
-                }
-                if ((zip != null && zip.ReadByte() >= 0) || slice.Remaining != 0) throw Invalid();
-            }
-            if (crc != folder.Crc) throw new InvalidDataException($"압축 데이터의 CRC가 일치하지 않습니다. {Entries[index].Path}");
+            if ((zip != null && zip.ReadByte() >= 0) || slice.Remaining != 0) throw Invalid();
+            if (!readBack && crc != folder.Crc) throw new InvalidDataException($"압축 데이터의 CRC가 일치하지 않습니다. {Entries[index].Path}");
         }
     }
 

@@ -49,9 +49,10 @@ public static partial class Archives
     public static bool IsCompressedTar(string path)
     {
         string file = Path.GetFileName(path).ToLowerInvariant();
-        return Path.GetExtension(file) is ".tgz" or ".txz" or ".tbz" or ".tbz2" or ".tzst" ||
+        return Path.GetExtension(file) is ".tgz" or ".txz" or ".tbz" or ".tbz2" or ".tzst" or ".tlz" ||
             (Path.GetExtension(Path.GetFileNameWithoutExtension(file)) == ".tar" &&
-             Path.GetExtension(file) is ".gz" or ".xz" or ".bz2" or ".zst" or ".lzma");
+             Path.GetExtension(file) is ".gz" or ".xz" or ".bz2" or ".zst" or ".lzma" or ".lz" or
+                 ".zstd" or ".gzip" or ".bzip2" or ".z");
     }
 
     public static string Extract(string path, string folder, int[]? indexes, bool smart, string? password,
@@ -69,7 +70,7 @@ public static partial class Archives
         Directory.CreateDirectory(Native.ExtendedPath(folder));
         using var stage = new ReadStage(folder, info.FilePath, info.UsesMoaEngine ? token : null);
         if (unpackTar && IsCompressedTar(path) && info.Entries.Count == 1 && !entries[0].IsDirectory &&
-            info.Format is "GZIP" or "BZIP2" or "XZ" or "ZSTD" or "LZMA")
+            info.Format is "GZIP" or "BZIP2" or "XZ" or "ZSTD" or "LZMA" or "LZIP" or "Z")
         {
             // Only unwrap one known TAR layer. The random staging directory and the
             // original archive's zone mark apply even if the inner header has a name.
@@ -170,6 +171,6 @@ internal sealed class ReadPaths
         if (!ValidName(name)) name = "압축 해제";
         if (container) return name;
         string ext = Path.GetExtension(archive).ToLowerInvariant();
-        return ext is ".tgz" or ".tbz" or ".tbz2" or ".txz" or ".tzst" ? name + ".tar" : name;
+        return ext is ".tgz" or ".tbz" or ".tbz2" or ".txz" or ".tzst" or ".tlz" ? name + ".tar" : name;
     }
 }

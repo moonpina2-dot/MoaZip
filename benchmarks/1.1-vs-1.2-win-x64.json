@@ -1,0 +1,70 @@
+{
+  "1.1-7z": [
+    {
+      "create_ms": 159.835,
+      "extract_ms": 162.626,
+      "archive_bytes": 14866072
+    },
+    {
+      "create_ms": 159.815,
+      "extract_ms": 161.531,
+      "archive_bytes": 14866072
+    },
+    {
+      "create_ms": 160.545,
+      "extract_ms": 159.834,
+      "archive_bytes": 14866072
+    }
+  ],
+  "1.1-moa": [
+    {
+      "create_ms": 104.881,
+      "extract_ms": 147.244,
+      "archive_bytes": 12797678
+    },
+    {
+      "create_ms": 110.127,
+      "extract_ms": 156.699,
+      "archive_bytes": 12797678
+    },
+    {
+      "create_ms": 105.094,
+      "extract_ms": 149.91,
+      "archive_bytes": 12797678
+    }
+  ],
+  "1.2-7z": [
+    {
+      "create_ms": 174.653,
+      "extract_ms": 288.966,
+      "archive_bytes": 16577746
+    },
+    {
+      "create_ms": 180.739,
+      "extract_ms": 296.213,
+      "archive_bytes": 16577746
+    },
+    {
+      "create_ms": 174.274,
+      "extract_ms": 291.548,
+      "archive_bytes": 16577746
+    }
+  ],
+  "1.2-moa": [
+    {
+      "create_ms": 126.069,
+      "extract_ms": 264.104,
+      "archive_bytes": 16288223
+    },
+    {
+      "create_ms": 127.13,
+      "extract_ms": 266.096,
+      "archive_bytes": 16288223
+    },
+    {
+      "create_ms": 125.944,
+      "extract_ms": 266.347,
+      "archive_bytes": 16288223
+    }
+  ]
+}

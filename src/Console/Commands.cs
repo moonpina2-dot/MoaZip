@@ -8,15 +8,15 @@ using MoaZip.Core;
 
 namespace MoaZip.CommandLine;
 
-internal static class Program
+internal static class Commands
 {
     private const string Usage = """
-        모아집 1.1.0   Moa7z
+        모아집 1.2.0   MoaZip.exe
 
-          Moa7z a [옵션] 결과.7z 파일이나폴더 ...    새 압축 파일 만들기
-          Moa7z x 압축파일 [-o폴더] [-p]           새 폴더에 압축 풀기
-          Moa7z l 압축파일 [-p]                    목록 보기
-          Moa7z t 압축파일 [-p]                    무결성 검사
+          MoaZip.exe a [옵션] 결과.7z 파일이나폴더 ...    새 압축 파일 만들기
+          MoaZip.exe x 압축파일 [-o폴더] [-p]           새 폴더에 압축 풀기
+          MoaZip.exe l 압축파일 [-p]                    목록 보기
+          MoaZip.exe t 압축파일 [-p]                    무결성 검사
 
           --turbo     7Z 또는 MOA 기본 고속 모드
           -mx=0       저장만     -mx=1   빠르게     -mx=5   보통     -mx=9   최대
@@ -26,13 +26,12 @@ internal static class Program
           --          뒤에 오는 인수를 모두 파일이나 폴더 이름으로 처리합니다.
 
         ZIP은 기본으로 -mx=5를 사용합니다. 7Z에 암호를 설정하면 기본값이 -mx=5로 바뀝니다.
-        7z.dll 없는 독립판은 7Z 고속 모드와 MOA를 지원합니다. ZIP과 암호 압축은 전체판에서 사용하세요.
         기존 파일은 덮어쓰지 않습니다. 작업을 취소하려면 Ctrl+C를 누르세요.
         """;
 
     private sealed class UsageError(string message) : Exception(message);
 
-    private static int Main(string[] args)
+    internal static int Run(string[] args)
     {
         Console.OutputEncoding = new UTF8Encoding(false);
         if (args.Length == 0 || args[0] is "help" or "--help" or "-h" or "-?" or "/?")
@@ -40,7 +39,7 @@ internal static class Program
             Console.WriteLine(Usage);
             return 0;
         }
-        if (args[0] == "--version") { Console.WriteLine("Moa7z 1.1.0"); return 0; }
+        if (args[0] == "--version") { Console.WriteLine("MoaZip.exe 1.2.0"); return 0; }
 
         using var stop = new CancellationTokenSource();
         void Cancel(object sender, ConsoleCancelEventArgs e) { e.Cancel = true; stop.Cancel(); }
@@ -52,7 +51,7 @@ internal static class Program
         }
         catch (UsageError ex)
         {
-            Console.Error.WriteLine(ex.Message + " 사용법은 Moa7z --help로 확인하세요.");
+            Console.Error.WriteLine(ex.Message + " 사용법은 MoaZip.exe --help로 확인하세요.");
             return 7;
         }
         catch (OperationCanceledException)
@@ -63,15 +62,6 @@ internal static class Program
         catch (PasswordRequiredException ex)
         {
             Console.Error.WriteLine(ex.Message + " -p 옵션으로 암호를 입력하세요.");
-        }
-        catch (DllNotFoundException ex)
-        {
-            if (ex.Message.Contains("7z.dll")) Console.Error.WriteLine("이 형식이나 옵션에는 7z.dll이 포함된 모아집 전체판이 필요합니다.");
-            else
-            {
-                string file = ex.Message.Contains("libdeflate") ? "libdeflate.dll" : "libzstd.dll";
-                Console.Error.WriteLine($"{file}을 불러올 수 없습니다. 배포 파일을 같은 폴더에 모두 풀어 주세요.");
-            }
         }
         catch (Exception ex)
         {
@@ -209,7 +199,7 @@ internal static class Program
 
     private static void List(ArchiveInfo archive, CancellationToken token)
     {
-        Console.WriteLine($"{archive.Format}    {(archive.UsesMoaEngine ? "MoaEngine" : "7-Zip")}    항목 {archive.Entries.Count}개");
+        Console.WriteLine($"{archive.Format}    {(archive.UsesMoaEngine ? "MoaEngine" : "MoaZip")}    항목 {archive.Entries.Count}개");
         Console.WriteLine("    크기(바이트)  파일 경로");
         foreach (var entry in archive.Entries)
         {

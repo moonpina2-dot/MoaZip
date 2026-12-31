@@ -12,7 +12,8 @@ namespace MoaEngine;
 public static partial class SevenZipWriter
 {
     internal static readonly byte[] Signature = { 0x37, 0x7A, 0xBC, 0xAF, 0x27, 0x1C, 0, 4 };
-    private const int BatchBytes = 32 * 1024 * 1024;
+    private const int BatchBytes = 80 * 1024 * 1024;
+    private const int StreamThreshold = 32 * 1024 * 1024;
     private const int IoBytes = 1024 * 1024;
     // Keep archives readable without a compatibility DLL. Match SevenZipReader.
     private const int MaxItems = 1_000_000;
@@ -23,7 +24,7 @@ public static partial class SevenZipWriter
     {
         public int Offset;
         public long Size;
-        public uint Crc;
+        public uint Crc, StoredCrc;
         public bool Deflated;
     }
 
@@ -52,45 +53,43 @@ public static partial class SevenZipWriter
             minimumHeader += 2L * item.Name.Length + 14 + (item.Size == 0 ? 0 : 9);
             if (minimumHeader > MaxHeader) throw new IOException(HeaderTooLarge);
             total = checked(total + item.Size);
-            if (item.Size > BatchBytes) large = true;
+            if (item.Size > StreamThreshold) large = true;
             else capacity = Math.Min(BatchBytes, capacity + (int)item.Size);
         }
 
         long start = output.Position;
         output.Write(new byte[32], 0, 32);
         var data = new Packed[items.Count];
-        using (var batch = new Batch(items, data, capacity, large, token))
+        var batch = new Batch(items, data, capacity, large, token);
+        long done = 0;
+        int lastPercent = -1;
+        void Advance(long bytes, string name)
         {
-            long done = 0;
-            int lastPercent = -1;
-            void Advance(long bytes, string name)
-            {
-                done += bytes;
-                int percent = (int)Math.Min(99, 100.0 * done / Math.Max(total, 1));
-                if (percent <= lastPercent) return;
-                progress?.Invoke(percent, name);
-                lastPercent = percent;
-            }
+            done += bytes;
+            int percent = (int)Math.Min(99, 100.0 * done / Math.Max(total, 1));
+            if (percent <= lastPercent) return;
+            progress?.Invoke(percent, name);
+            lastPercent = percent;
+        }
 
-            for (int first = 0; first < items.Count;)
+        for (int first = 0; first < items.Count;)
+        {
+            token.ThrowIfCancellationRequested();
+            if (items[first].Size > StreamThreshold)
+            {
+                data[first] = batch.StreamFile(output, items[first], Advance);
+                first++;
+                continue;
+            }
+            int end = batch.Prepare(first);
+            for (int i = first; i < end; i++)
             {
                 token.ThrowIfCancellationRequested();
-                if (items[first].Size > BatchBytes)
-                {
-                    data[first] = batch.StreamFile(output, items[first], Advance);
-                    first++;
-                    continue;
-                }
-                int end = batch.Prepare(first);
-                for (int i = first; i < end; i++)
-                {
-                    token.ThrowIfCancellationRequested();
-                    if (items[i].Size == 0) continue;
-                    batch.WriteFile(output, data[i]);
-                    Advance(items[i].Size, items[i].Name);
-                }
-                first = end;
+                if (items[i].Size == 0) continue;
+                batch.WriteFile(output, data[i]);
+                Advance(items[i].Size, items[i].Name);
             }
+            first = end;
         }
         token.ThrowIfCancellationRequested();
         WriteHeader(output, start, items, data, token);
@@ -100,12 +99,11 @@ public static partial class SevenZipWriter
     // Two fixed-size windows hold the raw bytes and candidate compressed bytes.
     // No job waits for an output lock. The caller flushes completed windows in
     // input order, so worker timing never changes entry order.
-    private sealed class Batch : IDisposable
+    private sealed class Batch
     {
         private readonly IReadOnlyList<SourceItem> items;
         private readonly Packed[] packed;
         private readonly byte[] raw, compressed;
-        private readonly IntPtr[] compressors;
         private readonly CancellationToken token;
 
         internal Batch(IReadOnlyList<SourceItem> items, Packed[] packed, int capacity, bool large, CancellationToken token)
@@ -115,25 +113,19 @@ public static partial class SevenZipWriter
             this.token = token;
             raw = new byte[Math.Max(capacity, large ? IoBytes : 0)];
             compressed = new byte[Math.Max(capacity, large ? 65536 : 0)];
-            compressors = new IntPtr[Math.Min(8, Math.Min(Environment.ProcessorCount, items.Count))];
-        }
-
-        private IntPtr Compressor(int worker)
-        {
-            if (compressors[worker] == IntPtr.Zero) compressors[worker] = Deflate.NewCompressor();
-            return compressors[worker];
         }
 
         internal int Prepare(int first)
         {
             int end = first, offset = 0;
-            while (end < items.Count && end - first < 2048 && items[end].Size <= raw.Length - offset)
+            while (end < items.Count && end - first < 2048 && items[end].Size <= StreamThreshold &&
+                items[end].Size <= raw.Length - offset)
             {
                 packed[end].Offset = offset;
                 offset += (int)items[end++].Size;
             }
             int next = first - 1;
-            int workers = Math.Min(compressors.Length, end - first);
+            int workers = Math.Min(12, Math.Min(Environment.ProcessorCount, end - first));
             void Process(int worker)
             {
                 for (int i; (i = Interlocked.Increment(ref next)) < end;)
@@ -146,7 +138,8 @@ public static partial class SevenZipWriter
                         ReadExactly(file, start, count);
                     if (count == 0) continue;
                     packed[i].Crc = Deflate.Crc32(0, raw, start, count);
-                    int size = Deflate.Compress(Compressor(worker), raw, compressed, start, count);
+                    int size = Deflate.Compress(raw, compressed, start, count);
+                    packed[i].StoredCrc = size > 0 ? Deflate.Crc32(0, compressed, start, size) : packed[i].Crc;
                     packed[i].Deflated = size > 0;
                     packed[i].Size = size > 0 ? size : count;
                 }
@@ -169,6 +162,7 @@ public static partial class SevenZipWriter
         internal void WriteFile(Stream output, Packed entry)
         {
             var buffer = entry.Deflated ? compressed : raw;
+            VerifiedOutput.Expect(output, entry.Size, entry.StoredCrc);
             int remaining = checked((int)entry.Size), offset = entry.Offset;
             while (remaining > 0)
             {
@@ -202,7 +196,7 @@ public static partial class SevenZipWriter
             {
                 file.Position = ((file.Length - sample) / 4) * i;
                 ReadExactly(file, 0, sample);
-                int size = Deflate.Compress(Compressor(0), raw, compressed, 0, sample);
+                int size = Deflate.Compress(raw, compressed, 0, sample);
                 if (size > 0 && size <= sample * 0.98) return true;
             }
             return false;
@@ -229,12 +223,6 @@ public static partial class SevenZipWriter
                 }
             }
             return new Packed { Size = output.Position - start, Deflated = deflate, Crc = crc };
-        }
-
-        public void Dispose()
-        {
-            foreach (IntPtr compressor in compressors)
-                if (compressor != IntPtr.Zero) Deflate.libdeflate_free_compressor(compressor);
         }
     }
 }

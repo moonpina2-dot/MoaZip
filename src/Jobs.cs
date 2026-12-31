@@ -25,7 +25,7 @@ public partial class MainWindow
 
     private void ShowError(Exception error)
     {
-        string message = error is DllNotFoundException ? "압축 라이브러리를 불러올 수 없습니다. 배포 ZIP의 모든 파일을 같은 폴더에 풀어 주세요." : error.Message;
+        string message = error.Message;
         Feedback(message, "Error");
         MessageBox.Show(this, message, "작업을 완료할 수 없습니다", MessageBoxButton.OK, MessageBoxImage.Warning);
     }

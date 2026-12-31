@@ -6,7 +6,3 @@
 *.md text eol=lf
 *.ico binary
 *.png binary
-*.dll binary
-vendor/7zip/License.txt -text -whitespace
-vendor/libdeflate/COPYING -text -whitespace
-vendor/zstd/LICENSE -text -whitespace
