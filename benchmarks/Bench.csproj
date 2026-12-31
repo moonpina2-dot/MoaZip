@@ -1,0 +1,17 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net48</TargetFramework>
+    <PlatformTarget>x64</PlatformTarget>
+    <LangVersion>latest</LangVersion>
+    <Nullable>enable</Nullable>
+  </PropertyGroup>
+  <ItemGroup>
+    <Reference Include="System.IO.Compression" />
+    <Compile Include="../src/Core/Models.cs" />
+    <Compile Include="../src/Core/Native.cs" />
+    <Compile Include="../src/Core/Pack.cs" />
+    <Compile Include="../src/Core/PackVolumes.cs" />
+    <None Include="../vendor/7zip/7z.dll" Link="7z.dll" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+</Project>

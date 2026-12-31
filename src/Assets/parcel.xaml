@@ -1,0 +1,35 @@
+<Viewbox xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation">
+ <Canvas Width="300" Height="164">
+  <Ellipse Width="258" Height="129" Canvas.Left="21" Canvas.Top="17" Fill="#ECEEFF"/>
+  <Path Data="M26,88 C-8,106 18,123 60,111 M240,38 C288,30 318,74 263,90" Stroke="#ABA8FE" StrokeThickness="1.6" StrokeDashArray="3 4"/>
+  <Ellipse Canvas.Left="49" Canvas.Top="135" Width="206" Height="21" Fill="#DFE2FE"/>
+  <Path Data="M46,33 V49 M38,41 H54 M250,19 V29 M245,24 H255 M257,109 V125 M249,117 H265" Stroke="#AFA7FF" StrokeThickness="3" StrokeStartLineCap="Round" StrokeEndLineCap="Round"/>
+  <Ellipse Width="8" Height="8" Fill="#FFBB66" Canvas.Left="75" Canvas.Top="12"/>
+  <Ellipse Width="6" Height="6" Fill="#57C9AF" Canvas.Left="232" Canvas.Top="137"/>
+  <Canvas>
+   <Canvas.RenderTransform><RotateTransform Angle="-17" CenterX="109" CenterY="70"/></Canvas.RenderTransform>
+   <Rectangle Width="62" Height="74" RadiusX="8" RadiusY="8" Canvas.Left="68" Canvas.Top="26" Fill="#FFAB47"/>
+   <Rectangle Width="62" Height="74" RadiusX="8" RadiusY="8" Canvas.Left="68" Canvas.Top="22" Fill="#FFCA66"/>
+   <Path Data="M80,37 H105 M80,46 H117 M80,55 H113 M80,64 H96" Stroke="#FFFEF5" StrokeThickness="4" StrokeStartLineCap="Round" StrokeEndLineCap="Round"/>
+  </Canvas>
+  <Canvas>
+   <Canvas.RenderTransform><RotateTransform Angle="15" CenterX="188" CenterY="67"/></Canvas.RenderTransform>
+   <Rectangle Width="74" Height="63" Canvas.Left="157" Canvas.Top="17" RadiusX="9" RadiusY="9" Fill="#A7B9FA"/>
+   <Rectangle Width="74" Height="63" Canvas.Left="157" Canvas.Top="13" RadiusX="9" RadiusY="9" Fill="White"/>
+   <Rectangle Width="60" Height="47" Canvas.Left="164" Canvas.Top="20" RadiusX="5" RadiusY="5" Fill="#9EE9E0"/>
+   <Ellipse Width="12" Height="12" Fill="#FFFFFF" Canvas.Left="205" Canvas.Top="26"/>
+   <Path Data="M164,54 L181,34 L204,67 H169 Q164,67 164,62Z" Fill="#26B9AD"/>
+   <Path Data="M186,67 L207,44 L224,57 V62 Q224,67 219,67Z" Fill="#13998E"/>
+  </Canvas>
+  <Path Data="M75,75 Q75,62 89,62 H122 Q130,62 136,68 L143,75 H209 Q220,75 220,85 V132 Q220,143 206,143 H87 Q75,143 75,130Z" Fill="#4238BA"/>
+  <Path Data="M79,89 Q77,76 91,76 H213 Q226,76 224,89 L218,131 Q217,143 205,143 H97 Q86,143 85,131Z">
+   <Path.Fill><LinearGradientBrush EndPoint="0.3,1">
+    <GradientStop Color="#887EFF" Offset="0"/><GradientStop Color="#5748DC" Offset="1"/>
+   </LinearGradientBrush></Path.Fill>
+  </Path>
+  <Path Data="M143,76 H161 V143 H143Z" Fill="#4738BA"/>
+  <Path Data="M146,76 h7 v5 h-7z M151,82 h7 v5 h-7z M146,88 h7 v5 h-7z M151,94 h7 v5 h-7z M146,100 h7 v5 h-7z M151,106 h7 v5 h-7z" Fill="#FAFAFF"/>
+  <Path Data="M141,113 Q141,109 145,109 H159 Q163,109 163,113 L166,131 Q166,135 162,135 H142 Q138,135 138,131Z M147,125 H157 V130 H147 Z" Fill="#FCFDFF"/>
+  <Path Data="M93,85 H125" Stroke="#ADA8FF" StrokeThickness="3" StrokeStartLineCap="Round" StrokeEndLineCap="Round"/>
+ </Canvas>
+</Viewbox>

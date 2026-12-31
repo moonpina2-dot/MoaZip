@@ -1,0 +1,10 @@
+* text=auto
+*.cs text eol=lf
+*.csproj text eol=lf
+*.xaml text eol=lf
+*.py text eol=lf
+*.md text eol=lf
+*.ico binary
+*.png binary
+*.dll binary
+vendor/7zip/License.txt -text -whitespace
