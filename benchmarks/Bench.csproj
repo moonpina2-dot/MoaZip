@@ -7,6 +7,7 @@
     <Nullable>enable</Nullable>
   </PropertyGroup>
   <ItemGroup>
+    <ProjectReference Include="../engine/MoaEngine.csproj" />
     <Reference Include="System.IO.Compression" />
     <Compile Include="../src/Core/Models.cs" />
     <Compile Include="../src/Core/Native.cs" />

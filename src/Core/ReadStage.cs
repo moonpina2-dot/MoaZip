@@ -17,14 +17,16 @@ internal sealed class ReadStage : IDisposable
     private readonly string stage;
     private readonly HashSet<string> directories = new(StringComparer.Ordinal);
     private readonly byte[]? zone;
+    private readonly CancellationToken? verify;
     private bool moved;
 
     [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
     private static extern bool CreateDirectoryW(string path, IntPtr security);
 
-    public ReadStage(string folder, string archive)
+    public ReadStage(string folder, string archive, CancellationToken? verify = null)
     {
         this.folder = folder;
+        this.verify = verify;
         this.archive = archive;
         zone = ReadZone(Native.ExtendedPath(archive));
         stage = Native.ExtendedPath(Path.Combine(folder, ".moazip-" + Guid.NewGuid().ToString("N")));
@@ -65,6 +67,7 @@ internal sealed class ReadStage : IDisposable
             throw new InvalidDataException($"대상 폴더 밖의 경로입니다. {entry.Path}");
         EnsureDirectory(entry.IsDirectory ? name : Path.GetDirectoryName(name)!);
         if (entry.IsDirectory) return null;
+        if (verify.HasValue) return MoaEngine.VerifiedOutput.Open(name, FileMode.CreateNew, verify.Value);
         return new FileStream(name, FileMode.CreateNew, FileAccess.Write, FileShare.None, 65536);
     }
 

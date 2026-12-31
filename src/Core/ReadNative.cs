@@ -11,7 +11,7 @@ namespace MoaZip.Core;
 // The reader controls every output stream. No member path is passed to a native
 // file-creation function. The DLL only receives bytes, indexes and callbacks.
 [ComImport, Guid("23170F69-40C1-278A-0000-000600600000"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
-internal interface IArchiveReader
+internal interface INativeArchiveReader
 {
     [PreserveSig] int Open(INativeInput stream, ref ulong searchLimit, IOpenCallback callback);
     void Close();
@@ -149,8 +149,9 @@ internal sealed class ReadSession : INativeInput, INativeOutput, INativePassword
     private readonly Stream source;
     private readonly CancellationToken token;
     private readonly string? password;
-    private readonly byte[] input = new byte[65536], output = new byte[65536];
-    private IArchiveReader? reader;
+    private readonly byte[] input = Array.Empty<byte>(), output = Array.Empty<byte>();
+    private readonly MoaEngine.IArchiveReader? independent;
+    private INativeArchiveReader? reader;
     private Exception? error;
     private bool requestedPassword;
     private IProgress<JobProgress>? progress;
@@ -175,10 +176,52 @@ internal sealed class ReadSession : INativeInput, INativeOutput, INativePassword
         try
         {
             Info.PackedSize = source.Length;
+            independent = MoaEngine.MoaReader.TryOpen(source, token);
+            if (independent != null) Info.Format = "MOA";
+            else
+            {
+                source.Position = 0;
+                independent = MoaEngine.SevenZipReader.TryOpen(source, token);
+                if (independent != null) Info.Format = "7Z";
+            }
+            if (independent != null)
+            {
+                Info.UsesMoaEngine = true;
+                ListIndependentEntries(independent.Entries);
+                return;
+            }
+            source.Position = 0;
+            input = new byte[65536];
+            output = new byte[65536];
             OpenReader();
             ListEntries();
         }
         catch { Dispose(); throw; }
+    }
+
+    private static bool IsLink(uint attributes) =>
+        (attributes & (uint)FileAttributes.ReparsePoint) != 0 || (attributes >> 28) == 10;
+
+    private void ListIndependentEntries(IReadOnlyList<MoaEngine.ArchiveItem> items)
+    {
+        var paths = new ReadPaths();
+        var entries = new Entry[items.Count];
+        for (int i = 0; i < items.Count; ++i)
+        {
+            token.ThrowIfCancellationRequested();
+            var item = items[i];
+            if (IsLink(item.Attributes))
+                throw new InvalidDataException($"링크나 특수 항목은 열 수 없습니다. {item.Path}");
+            if (item.Size < 0 || item.PackedSize < 0 || item.Size > long.MaxValue - Info.UnpackedSize)
+                throw new InvalidDataException("항목의 크기가 올바르지 않습니다.");
+            entries[i] = new Entry
+            {
+                Index = i, Path = paths.Add(item.Path, item.IsDirectory), IsDirectory = item.IsDirectory,
+                Size = item.Size, PackedSize = item.PackedSize, Modified = item.Modified
+            };
+            Info.UnpackedSize += item.Size;
+        }
+        Info.Entries = entries;
     }
 
     private void OpenReader()
@@ -186,9 +229,9 @@ internal sealed class ReadSession : INativeInput, INativeOutput, INativePassword
         foreach (var format in ReadFormat.Candidates(source, Info.FilePath))
         {
             token.ThrowIfCancellationRequested();
-            Guid iid = typeof(IArchiveReader).GUID;
+            Guid iid = typeof(INativeArchiveReader).GUID;
             Marshal.ThrowExceptionForHR(Native.CreateObject(ref format.Id, ref iid, out var instance));
-            reader = (IArchiveReader)instance;
+            reader = (INativeArchiveReader)instance;
             source.Position = 0;
             ulong searchLimit = 1 << 23;
             int result = reader.Open(this, ref searchLimit, this);
@@ -247,8 +290,7 @@ internal sealed class ReadSession : INativeInput, INativeOutput, INativePassword
             string path = paths.Add(name ?? "", directory);
             uint attributes = Get(Property.Attributes).UInt32;
             uint mode = Get(Property.PosixMode).UInt32;
-            if ((attributes & (uint)FileAttributes.ReparsePoint) != 0 ||
-                (attributes >> 28) == 10 || (mode & 0xf000) == 0xa000 || Get(Property.AltStream).Bool != 0 ||
+            if (IsLink(attributes) || (mode & 0xf000) == 0xa000 || Get(Property.AltStream).Bool != 0 ||
                 Get(Property.Anti).Bool != 0 || ReadFormat.Text(Get(Property.SymLink)) != null ||
                 ReadFormat.Text(Get(Property.HardLink)) != null || ReadFormat.Text(Get(Property.CopyLink)) != null)
                 throw new InvalidDataException($"링크나 특수 항목은 열 수 없습니다. {path}");
@@ -303,6 +345,15 @@ internal sealed class ReadSession : INativeInput, INativeOutput, INativePassword
     public void Run(int[]? indexes, bool test, Func<Entry, Stream?>? openStream, IProgress<JobProgress>? reporter)
     {
         token.ThrowIfCancellationRequested();
+        if (independent != null)
+        {
+            independent.Extract(indexes, test ? null : index => openStream!(Info.Entries[index]),
+                reporter == null ? null : (percent, index) => reporter.Report(new JobProgress(percent,
+                    (uint)index < Info.Entries.Count ? Info.Entries[index].Path : Path.GetFileName(Info.FilePath))),
+                token);
+            token.ThrowIfCancellationRequested();
+            return;
+        }
         testing = test;
         progress = reporter;
         create = openStream;

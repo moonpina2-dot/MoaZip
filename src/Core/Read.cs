@@ -67,7 +67,7 @@ public static partial class Archives
         folder = Path.GetFullPath(folder);
         CheckSpace(folder, entries);
         Directory.CreateDirectory(Native.ExtendedPath(folder));
-        using var stage = new ReadStage(folder, info.FilePath);
+        using var stage = new ReadStage(folder, info.FilePath, info.UsesMoaEngine ? token : null);
         if (unpackTar && IsCompressedTar(path) && info.Entries.Count == 1 && !entries[0].IsDirectory &&
             info.Format is "GZIP" or "BZIP2" or "XZ" or "ZSTD" or "LZMA")
         {

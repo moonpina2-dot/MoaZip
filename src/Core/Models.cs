@@ -20,6 +20,7 @@ public sealed class ArchiveInfo
 {
     public string FilePath { get; set; } = "";
     public string Format { get; set; } = "";
+    public bool UsesMoaEngine { get; set; }
     public long PackedSize { get; set; }
     public IReadOnlyList<Entry> Entries { get; set; } = Array.Empty<Entry>();
     public long UnpackedSize { get; set; }
@@ -32,7 +33,7 @@ public sealed class JobProgress
     public string Detail { get; }
 }
 
-public enum PackLevel { Store, Fast, Normal, Maximum }
+public enum PackLevel { Store, Fast, Normal, Maximum, Turbo }
 
 public sealed class PasswordRequiredException : Exception
 {

@@ -12,8 +12,9 @@ namespace MoaZip;
 
 internal static class Desktop
 {
-    private static readonly string[] Formats = "zip 7z 001 rar tar gz tgz xz txz bz2 tbz tbz2 zst tzst cab iso udf lzma jar apk war cbz cbr wim ar arj cpio lzh lha xar rpm z chm deb xpi".Split(' ');
+    private static readonly string[] Formats = "moa zip 7z 001 rar tar gz tgz xz txz bz2 tbz tbz2 zst tzst cab iso udf lzma jar apk war cbz cbr wim ar arj cpio lzh lha xar rpm z chm deb xpi".Split(' ');
     private static readonly HashSet<string> ArchiveExtensions = new(Formats.Select(x => "." + x), StringComparer.OrdinalIgnoreCase);
+    internal static IReadOnlyCollection<string> Extensions => ArchiveExtensions;
     public static bool IsArchive(string path) => ArchiveExtensions.Contains(Path.GetExtension(path));
     internal static string Filter => $"압축 파일|{string.Join(";", Formats.Select(f => "*." + f))}|모든 파일|*.*";
 
@@ -79,12 +80,12 @@ internal static class Desktop
 
     // Only explicit opt-in creates the named per-user verbs. No file association changes.
     private const string Root = @"Software\Classes\";
-    private static string Executable => Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "MoaZip.exe");
+    internal static string Executable => typeof(Desktop).Assembly.Location;
     private static IEnumerable<(string Key, string Title, string Arg)> Verbs()
     {
         yield return (@"*\shell\MoaZip.Pack", "모아집으로 압축하기", "--pack");
         yield return (@"Directory\shell\MoaZip.Pack", "모아집으로 압축하기", "--pack");
-        foreach (var ext in new[] { "zip", "7z", "rar", "tar", "gz", "bz2", "xz", "zst", "cab", "iso", "tgz" })
+        foreach (var ext in new[] { "moa", "zip", "7z", "rar", "tar", "gz", "bz2", "xz", "zst", "cab", "iso", "tgz" })
         {
             string shell = $@"SystemFileAssociations\.{ext}\shell\MoaZip.";
             yield return (shell + "Open", "모아집으로 열기", "--open");
@@ -101,12 +102,14 @@ internal static class Desktop
         }
     }
 
-    public static void SetMenu(bool enable)
+    public static void SetMenu(bool enable) => SetMenu(Registry.CurrentUser, enable);
+
+    internal static void SetMenu(RegistryKey user, bool enable)
     {
         foreach (var item in Verbs())
         {
-            if (!enable) { Registry.CurrentUser.DeleteSubKeyTree(Root + item.Key, false); continue; }
-            using var key = Registry.CurrentUser.CreateSubKey(Root + item.Key);
+            if (!enable) { user.DeleteSubKeyTree(Root + item.Key, false); continue; }
+            using var key = user.CreateSubKey(Root + item.Key);
             key.SetValue("", item.Title);
             key.SetValue("Icon", $"\"{Executable}\",0");
             key.SetValue("MultiSelectModel", "Single");

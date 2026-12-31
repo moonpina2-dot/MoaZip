@@ -25,7 +25,7 @@ public partial class MainWindow
 
     private void ShowError(Exception error)
     {
-        string message = error is DllNotFoundException ? "실행 파일과 같은 폴더에 7z.dll이 있는지 확인해 주세요." : error.Message;
+        string message = error is DllNotFoundException ? "압축 라이브러리를 불러올 수 없습니다. 배포 ZIP의 모든 파일을 같은 폴더에 풀어 주세요." : error.Message;
         Feedback(message, "Error");
         MessageBox.Show(this, message, "작업을 완료할 수 없습니다", MessageBoxButton.OK, MessageBoxImage.Warning);
     }
@@ -181,7 +181,7 @@ public partial class MainWindow
         if (!dest.EndsWith(Extension, StringComparison.OrdinalIgnoreCase))
         {
             string old = Path.GetExtension(dest).ToLowerInvariant();
-            Destination.Text = dest = old is ".7z" or ".zip" ? Path.ChangeExtension(dest, Extension) : dest + Extension;
+            Destination.Text = dest = old is ".7z" or ".zip" or ".moa" ? Path.ChangeExtension(dest, Extension) : dest + Extension;
         }
         string[] sources = packFiles.Select(x => x.FullName).ToArray();
         var level = (PackLevel)Level.SelectedIndex;

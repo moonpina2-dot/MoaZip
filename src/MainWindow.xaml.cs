@@ -36,7 +36,7 @@ public partial class MainWindow : Window
     private string? lastOutput;
     private bool refreshing, closeAfterCancel;
     private CancellationTokenSource? operation;
-    private string Extension => Format.SelectedIndex == 1 ? ".7z" : ".zip";
+    private string Extension => Format.SelectedIndex switch { 1 => ".7z", 2 => ".moa", _ => ".zip" };
 
     public MainWindow()
     {
@@ -154,7 +154,7 @@ public partial class MainWindow : Window
         }
         else
         {
-            Summary.Text = page == Page.Pack ? $"{stats}    ·    파일과 폴더를 함께 추가할 수 있습니다." :
+            Summary.Text = page == Page.Pack ? $"{stats}    ·    {PackHint()}" :
                 $"압축 파일 {count:N0}개    ·    앞에서부터 하나씩 풀고 결과를 기록합니다.";
             StartButton.Content = page == Page.Pack ? "압축 시작" : "모두 풀기";
         }
@@ -193,8 +193,35 @@ public partial class MainWindow : Window
         else Feedback("이 형식은 압축을 푼 후 열 수 있습니다.");
     }
 
+    private string PackHint() => Extension switch
+    {
+        ".moa" when Level.SelectedIndex == (int)PackLevel.Maximum => "모아집 전용  ·  같은 데이터는 한 번만 저장합니다.",
+        ".moa" => "모아집 전용  ·  암호가 필요하면 7Z를 선택하세요.",
+        ".7z" when Level.SelectedIndex == (int)PackLevel.Turbo => "7-Zip 호환  ·  압축 속도를 우선합니다.",
+        ".7z" when Encrypt.IsChecked == true => "파일 이름도 암호화합니다.",
+        ".7z" => "7-Zip 호환  ·  더 작은 파일은 최대 압축을 선택하세요.",
+        _ => "파일과 폴더를 함께 추가할 수 있습니다."
+    };
+
+    private void SetPackOptions(bool newFormat)
+    {
+        bool encrypted = Encrypt.IsChecked == true;
+        bool turbo = Extension != ".zip" && !encrypted;
+        MoaOption.IsEnabled = !encrypted;
+        Encrypt.IsEnabled = Extension != ".moa";
+        TurboOption.Visibility = VisibleWhen(turbo);
+        TurboOption.IsEnabled = turbo;
+        if (newFormat && turbo) Level.SelectedIndex = (int)PackLevel.Turbo;
+        else if (!turbo && Level.SelectedIndex == (int)PackLevel.Turbo)
+            Level.SelectedIndex = (int)PackLevel.Normal;
+        UpdateWork();
+    }
+
+    private void EncryptionChanged(object sender, RoutedEventArgs e) => SetPackOptions(false);
+
     private void FormatChanged(object sender, SelectionChangedEventArgs e)
     {
+        SetPackOptions(true);
         if (page != Page.Pack || string.IsNullOrWhiteSpace(packTarget)) return;
         try { Destination.Text = Path.ChangeExtension(packTarget, Extension); }
         catch (ArgumentException) { Feedback("저장 경로를 확인해 주세요.", "Error"); }
@@ -214,7 +241,8 @@ public partial class MainWindow : Window
         {
             var picker = new SaveFileDialog
             {
-                Title = "새 압축 파일 저장", Filter = "ZIP 파일|*.zip|7Z 파일|*.7z", AddExtension = true,
+                Title = "새 압축 파일 저장", AddExtension = true,
+                Filter = "ZIP 파일|*.zip|7Z 파일|*.7z" + (Encrypt.IsChecked == true ? "" : "|MOA 파일|*.moa"),
                 FileName = Path.GetFileName(packTarget), FilterIndex = Format.SelectedIndex + 1, OverwritePrompt = false,
                 InitialDirectory = string.IsNullOrWhiteSpace(packTarget) ? "" : Path.GetDirectoryName(packTarget)
             };

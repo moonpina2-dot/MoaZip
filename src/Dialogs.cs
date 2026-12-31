@@ -79,26 +79,143 @@ public partial class MainWindow
     }
 
     private void Settings(object sender, RoutedEventArgs e) => Guard(() =>
+        SettingsDialog(Associations.ForCurrentUser(), Desktop.MenuEnabled, Desktop.SetMenu).ShowDialog());
+
+    internal Window SettingsDialog(Associations apps, bool menuEnabled, Action<bool> setMenu)
     {
-        bool enabled = Desktop.MenuEnabled;
         var panel = new StackPanel();
-        var dialog = CreateDialog("설정", panel, 480);
-        panel.Children.Add(Note("Windows 탐색기", true));
-        var menu = new CheckBox { Content = "우클릭 메뉴에 모아집 추가", IsChecked = enabled, Margin = new Thickness(0, 4, 0, 10) };
+        var scroll = new ScrollViewer
+        {
+            Content = panel, VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+            HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled, MaxHeight = Math.Max(220, SystemParameters.WorkArea.Height - 130)
+        };
+        var dialog = CreateDialog("설정", scroll, Math.Min(534, SystemParameters.WorkArea.Width - 16));
+        ((Border)dialog.Content).Background = dialog.Background;
+        Border Divider() => new() { Height = 1, Background = Resource<Brush>("Line"), Margin = new Thickness(0, 20, 0, 16) };
+        var header = new DockPanel { Margin = new Thickness(0, 0, 0, 12) };
+        var status = new TextBlock { Name = "RegistrationStatus", FontSize = 12, FontWeight = FontWeights.SemiBold };
+        var badge = new Border { CornerRadius = new CornerRadius(12), Padding = new Thickness(10, 4, 10, 4), Child = status };
+        DockPanel.SetDock(badge, Dock.Right);
+        header.Children.Add(badge);
+        var title = Note("압축 파일 기본 앱", true);
+        title.Margin = new Thickness(0);
+        title.VerticalAlignment = VerticalAlignment.Center;
+        header.Children.Add(title);
+        panel.Children.Add(header);
+        panel.Children.Add(Note($"ZIP, 7Z, MOA 등 {Desktop.Extensions.Count}개 확장자에 모아집을 연결할 수 있습니다.\nWindows 설정에서 원하는 확장자마다 모아집을 선택하세요."));
+
+        var actions = new WrapPanel();
+        var open = new MoaButton
+        {
+            Name = "OpenDefaultApps", Style = Resource<Style>("Primary"), Height = 38,
+            Glyph = Geometry.Parse("M14,3 H21 V10 M21,3 L11,13 M9,5 H4 V20 H19 V15"),
+            Padding = new Thickness(16, 0, 16, 0), Margin = new Thickness(0, 0, 8, 4)
+        };
+        var remove = new MoaButton { Name = "RemoveRegistration", Content = "등록 해제", Height = 38, Margin = new Thickness(0, 0, 0, 4) };
+        actions.Children.Add(open);
+        actions.Children.Add(remove);
+        panel.Children.Add(actions);
+        var hint = Note("");
+        hint.Margin = new Thickness(0, 6, 0, 0);
+        panel.Children.Add(hint);
+
+        void Refresh()
+        {
+            var state = apps.State;
+            status.Text = state switch
+            {
+                Registration.Current => "후보 등록됨",
+                Registration.Outdated => "등록 갱신 필요",
+                _ => "미등록"
+            };
+            status.Foreground = Resource<Brush>(state == Registration.Outdated ? "Error" : "Accent");
+            badge.Background = state == Registration.Outdated ? Brushes.MistyRose : Resource<Brush>("Soft");
+            open.Content = state switch
+            {
+                Registration.Current => "기본 앱 설정 열기",
+                Registration.Outdated => "등록 갱신하고 설정 열기",
+                _ => "등록하고 기본 앱 설정 열기"
+            };
+            remove.Visibility = VisibleWhen(state != Registration.Missing);
+            hint.Foreground = Resource<Brush>("Dull");
+            hint.Text = state switch
+            {
+                Registration.Current => "기본 앱으로 사용 중이면 등록을 해제하기 전에 다른 앱을 선택하세요.",
+                Registration.Outdated => "현재 실행 중인 모아집의 위치와 지원 형식으로 등록 정보를 갱신합니다.",
+                _ => "현재 사용자에게만 등록하며 기존 기본 앱은 그대로 유지됩니다."
+            };
+        }
+
+        void ChangeRegistration(Action action)
+        {
+            try
+            {
+                action();
+                Refresh();
+            }
+            catch (Exception error)
+            {
+                // Registration may have succeeded even when launching Windows Settings failed.
+                try { Refresh(); } catch { open.IsEnabled = remove.IsEnabled = false; }
+                hint.Foreground = Resource<Brush>("Error");
+                hint.Text = error is UnauthorizedAccessException or System.Security.SecurityException
+                    ? "현재 사용자 계정에 앱 등록 정보를 수정할 권한이 없습니다. Windows의 ‘연결 프로그램’을 이용해 주세요."
+                    : error.Message;
+            }
+        }
+
+        open.Click += (_, _) => ChangeRegistration(apps.RegisterAndOpen);
+        remove.Click += (_, _) => ChangeRegistration(apps.Remove);
+        Refresh();
+        panel.Children.Add(Divider());
+        panel.Children.Add(Note("파일 탐색기", true));
+        var menu = new CheckBox
+        {
+            Name = "ExplorerMenu", Content = "우클릭 메뉴에 모아집 추가", IsChecked = menuEnabled,
+            Margin = new Thickness(0, 0, 0, 8)
+        };
         panel.Children.Add(menu);
-        panel.Children.Add(Note("파일 또는 폴더를 오른쪽 클릭해 압축하거나 바로 풀 수 있습니다. Windows 11에서는 ‘더 많은 옵션 표시’에서 찾을 수 있습니다."));
-        panel.Children.Add(Note("현재 사용자의 메뉴만 변경합니다. 앱을 옮기거나 삭제하기 전에 이 설정을 해제해 주세요."));
-        panel.Children.Add(new Separator { Margin = new Thickness(0, 5, 0, 16) });
-        panel.Children.Add(Note("모아집  1.0    ·    Windows x64", true));
-        panel.Children.Add(Note("압축 엔진  7-Zip 26.07   © Igor Pavlov\n작업 기록과 암호를 디스크에 저장하지 않습니다."));
-        Actions(dialog, panel, "적용", () =>
+        var menuHint = Note("파일이나 폴더를 오른쪽 클릭해 압축하거나 바로 풀 수 있습니다.\nWindows 11에서는 ‘더 많은 옵션 표시’에서 찾을 수 있습니다.");
+        menuHint.Margin = new Thickness(0);
+        menu.Click += (_, _) =>
         {
             bool next = menu.IsChecked == true;
-            if (next || enabled) Desktop.SetMenu(next);
-            return true;
-        });
-        if (dialog.ShowDialog() == true) Feedback("설정을 적용했습니다.", "Good");
-    });
+            try
+            {
+                setMenu(next);
+                menuEnabled = next;
+                menuHint.Foreground = Resource<Brush>("Good");
+                menuHint.Text = next ? "우클릭 메뉴를 추가했습니다. 앱을 옮기거나 삭제하기 전에 해제해 주세요."
+                                     : "우클릭 메뉴를 제거했습니다.";
+            }
+            catch (Exception error)
+            {
+                menu.IsChecked = menuEnabled;
+                menuHint.Foreground = Resource<Brush>("Error");
+                menuHint.Text = error.Message;
+            }
+        };
+        panel.Children.Add(menuHint);
+        panel.Children.Add(Divider());
+        var bottom = new DockPanel();
+        var close = new MoaButton { Content = "닫기", IsCancel = true, Width = 74, VerticalAlignment = VerticalAlignment.Center };
+        DockPanel.SetDock(close, Dock.Right);
+        bottom.Children.Add(close);
+        var about = new StackPanel();
+        var version = typeof(MainWindow).Assembly.GetName().Version.ToString(3);
+        var product = Note($"모아집  {version}    ·    Windows x64");
+        product.FontWeight = FontWeights.Bold;
+        product.Foreground = Resource<Brush>("Ink");
+        product.Margin = new Thickness(0, 0, 0, 5);
+        about.Children.Add(product);
+        var engine = Note("MoaEngine  ·  Zstandard 1.6.0  ·  libdeflate 1.27  ·  7-Zip 26.07");
+        engine.FontSize = 12;
+        engine.Margin = new Thickness(0, 0, 4, 0);
+        about.Children.Add(engine);
+        bottom.Children.Add(about);
+        panel.Children.Add(bottom);
+        return dialog;
+    }
 
     private void Help(object sender, RoutedEventArgs e)
     {

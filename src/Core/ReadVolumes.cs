@@ -17,6 +17,7 @@ internal sealed class ReadVolumes : Stream
     private int current;
 
     internal static bool IsSplit(string path) => path.EndsWith(".7z.001", StringComparison.OrdinalIgnoreCase)
+        || path.EndsWith(".moa.001", StringComparison.OrdinalIgnoreCase)
         || path.EndsWith(".zip.001", StringComparison.OrdinalIgnoreCase);
 
     internal static Stream Open(string path, CancellationToken token) =>

@@ -77,7 +77,7 @@
        <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center">
         <ContentControl Width="274" Height="150" x:Name="Parcel" HorizontalAlignment="Center" Margin="0,0,0,13"/>
         <TextBlock Text="압축 파일을 여기에 놓으세요" Style="{StaticResource H1}" FontSize="24" HorizontalAlignment="Center"/>
-        <TextBlock Text="ZIP, 7Z, RAR, TAR, GZ, ISO 등 다양한 형식을 열 수 있어요." Style="{StaticResource Note}" FontSize="14" Margin="0,9,0,23" HorizontalAlignment="Center"/>
+        <TextBlock Text="ZIP, 7Z, MOA, RAR, TAR, ISO 등 다양한 형식을 열 수 있어요." Style="{StaticResource Note}" FontSize="14" Margin="0,9,0,23" HorizontalAlignment="Center"/>
         <l:MoaButton Style="{StaticResource Primary}" HorizontalAlignment="Center" Glyph="{StaticResource Folder}" Height="44" Click="ChooseArchives" AutomationProperties.Name="압축 파일 열기">
          <StackPanel Orientation="Horizontal">
           <TextBlock Text="압축 파일 열기" VerticalAlignment="Center"/>
@@ -156,9 +156,9 @@
       </StackPanel>
       <StackPanel x:Name="PackOptions" Orientation="Horizontal">
        <TextBlock Text="형식" Style="{StaticResource Note}" Margin="0,0,8,0"/>
-       <ComboBox x:Name="Format" Width="76" SelectionChanged="FormatChanged" AutomationProperties.Name="파일 형식"><ComboBoxItem>ZIP</ComboBoxItem><ComboBoxItem>7Z</ComboBoxItem></ComboBox>
+       <ComboBox x:Name="Format" Width="76" SelectionChanged="FormatChanged" AutomationProperties.Name="파일 형식"><ComboBoxItem>ZIP</ComboBoxItem><ComboBoxItem>7Z</ComboBoxItem><ComboBoxItem x:Name="MoaOption" ToolTip="모아집 전용 · 암호 설정 불가">MOA</ComboBoxItem></ComboBox>
        <TextBlock Text="수준" Style="{StaticResource Note}" Margin="16,0,8,0"/>
-       <ComboBox x:Name="Level" Width="108" AutomationProperties.Name="압축 수준"><ComboBoxItem>저장만</ComboBoxItem><ComboBoxItem>빠르게</ComboBoxItem><ComboBoxItem>표준</ComboBoxItem><ComboBoxItem>최대 압축</ComboBoxItem></ComboBox>
+       <ComboBox x:Name="Level" Width="108" SelectionChanged="SelectionChanged" AutomationProperties.Name="압축 수준"><ComboBoxItem>저장만</ComboBoxItem><ComboBoxItem>빠르게</ComboBoxItem><ComboBoxItem>표준</ComboBoxItem><ComboBoxItem>최대 압축</ComboBoxItem><ComboBoxItem x:Name="TurboOption">초고속</ComboBoxItem></ComboBox>
        <TextBlock Text="분할" Style="{StaticResource Note}" Margin="16,0,8,0"/>
        <ComboBox x:Name="Volumes" Width="105" SelectedIndex="0" AutomationProperties.Name="분할 크기" ToolTip="지정한 크기마다 .001, .002 순서로 나눕니다.">
         <ComboBoxItem Tag="0">안 함</ComboBoxItem><ComboBoxItem Tag="10">10 MB</ComboBoxItem>
@@ -166,7 +166,7 @@
         <ComboBoxItem Tag="500">500 MB</ComboBoxItem><ComboBoxItem Tag="1024">1 GB</ComboBoxItem>
         <ComboBoxItem Tag="2048">2 GB</ComboBoxItem><ComboBoxItem Tag="4095">4 GB 미만</ComboBoxItem>
        </ComboBox>
-       <CheckBox x:Name="Encrypt" Content="암호 설정" Margin="17,0,0,0" ToolTip="시작할 때 암호 입력 · AES-256"/>
+       <CheckBox x:Name="Encrypt" Checked="EncryptionChanged" Unchecked="EncryptionChanged" Content="암호 설정" Margin="17,0,0,0" ToolTip="시작할 때 암호 입력 · AES-256"/>
       </StackPanel>
      </DockPanel>
     </Grid>

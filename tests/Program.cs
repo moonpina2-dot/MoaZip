@@ -1,6 +1,7 @@
 using System;
 using System.IO;
 using System.IO.Compression;
+using System.IO.MemoryMappedFiles;
 using System.Linq;
 using System.Text;
 using System.Threading;
@@ -43,6 +44,19 @@ internal static class Program
             Run("numbered volumes " + ext + ".001", dir => SplitVolumes(dir, ext));
             Run("split writer and rollback " + ext, dir => WriteVolumes(dir, ext));
         }
+        foreach (PackLevel level in Enum.GetValues(typeof(PackLevel)))
+            Run("MOA mixed data and selection " + level, dir => EngineRoundTrip(dir, ".moa", level));
+        Run("7z Turbo mixed data and selection", dir => EngineRoundTrip(dir, ".7z", PackLevel.Turbo));
+        foreach (var ext in new[] { ".moa", ".7z" })
+        {
+            var level = ext == ".moa" ? PackLevel.Fast : PackLevel.Turbo;
+            Run("MoaEngine empty files " + ext, dir => EngineEmpty(dir, ext, level));
+            Run("MoaEngine split and cancellation " + ext, dir => WriteVolumes(dir, ext, level));
+            Run("MoaEngine damaged index and data " + ext, dir => EngineDamage(dir, ext, level));
+        }
+        Run("MOA duplicate block reuse", DuplicateBlocks);
+        Run("detect staging write mismatch", ReadBack);
+        Run("large streaming Turbo 7z", StreamedTurbo);
         Run("nested .tar.gz and rollback", dir => CompressedTar(dir, ".tar.gz"));
         Run("nested .tgz and rollback", dir => CompressedTar(dir, ".tgz"));
         Run("duplicate source names and existing destination", PackCollisions);
@@ -146,11 +160,149 @@ internal static class Program
         Expect<PasswordRequiredException>(() => Archives.Extract(path, output, null, true, "wrong", null, default));
         Empty(output);
         Archives.Test(path, secret, null, default);
-        var item = Archives.Open(path, secret, default).Entries.Single();
+        var archive = Archives.Open(path, secret, default);
+        var item = archive.Entries.Single();
+        Require(!archive.UsesMoaEngine, "Encrypted input should use the legacy codec");
         Require(item.Encrypted, "File not marked encrypted");
         var preview = Archives.Preview(path, item.Index, secret, 1024, default);
         Require(preview.SequenceEqual(Payload), "Failed to preview encrypted file");
         CheckFile(Archives.Extract(path, output, null, true, secret, null, default));
+    }
+
+    private static void EngineRoundTrip(string dir, string ext, PackLevel level)
+    {
+        // Cross every MOA block size, including the 8 MiB maximum. The uneven
+        // tail and mixed neighbours expose incorrect offsets in selective reads.
+        byte[] text = new byte[(8 << 20) + 317];
+        for (int i = 0; i < text.Length; i += Payload.Length)
+            Buffer.BlockCopy(Payload, 0, text, i, Math.Min(Payload.Length, text.Length - i));
+        text[text.Length - 1] = 0x5a;
+        byte[] raw = new byte[(2 << 20) + 13];
+        new Random(123).NextBytes(raw);
+        string binary = Combine(dir, "사진.bin");
+        string report = Combine(dir, "보고서 📚.txt");
+        File.WriteAllBytes(binary, raw);
+        File.WriteAllBytes(report, text);
+        string[] inputs = { binary, report, Write(dir, "끝.txt") };
+        string path = Combine(dir, "혼합" + ext);
+        Expect<IOException>(() => Archives.Pack(inputs, path, level, "unsupported", null, default));
+        Require(!File.Exists(path), "Unsupported password request produced an unencrypted file");
+        Archives.Pack(inputs, path, level, null, null, default);
+        var info = Archives.Open(path, null, default);
+        Require(info.UsesMoaEngine && info.Format == (ext == ".moa" ? "MOA" : "7Z"), "Incorrect engine or format");
+        Require(info.PackedSize == new FileInfo(path).Length && info.Entries.Count == 3 &&
+                info.UnpackedSize == text.Length + raw.Length + Payload.Length, "Mismatched byte or file count");
+        if (level != PackLevel.Store) Require(info.PackedSize < text.Length, "Compressible data was stored raw");
+        Archives.Test(path, null, null, default);
+        int index = info.Entries.Single(x => x.Name == GetFileName(report)).Index;
+        Expect<InvalidDataException>(() => Archives.Preview(path, index, null, text.Length - 1, default));
+        Require(Archives.Preview(path, index, null, text.Length, default).SequenceEqual(text), "Cross-block preview mismatch");
+        string output = Combine(dir, "out");
+        var selected = Archives.Extract(path, output, new[] { index }, true, null, null, default);
+        Require(Directory.GetFileSystemEntries(output).Single() == selected && GetFileName(selected) == GetFileName(report)
+            && File.ReadAllBytes(selected).SequenceEqual(text), "Selected cross-block file was not isolated or changed");
+        var all = Archives.Extract(path, output, null, true, null, null, default);
+        Require(File.ReadAllBytes(Combine(all, GetFileName(binary))).SequenceEqual(raw), "Random payload mismatch");
+        CheckFile(Combine(all, "끝.txt"));
+    }
+
+    private static void EngineEmpty(string dir, string ext, PackLevel level)
+    {
+        var source = Combine(dir, "자료");
+        Directory.CreateDirectory(Combine(source, "빈 폴더"));
+        File.WriteAllBytes(Combine(source, "empty.bin"), Array.Empty<byte>());
+        string path = Archives.Pack(new[] { source }, Combine(dir, "empty" + ext), level, null, null, default);
+        var info = Archives.Open(path, null, default);
+        Require(info.UsesMoaEngine && info.UnpackedSize == 0, "Wrong empty archive reader or size");
+        Archives.Test(path, null, null, default);
+        var entry = info.Entries.Single(e => !e.IsDirectory);
+        Require(Archives.Preview(path, entry.Index, null, 1, default).Length == 0, "Nonempty preview");
+        var result = Archives.Extract(path, Combine(dir, "out"), null, true, null, null, default);
+        Require(Directory.Exists(Combine(result, "빈 폴더")) && new FileInfo(Combine(result, "empty.bin")).Length == 0,
+            "Empty members lost");
+    }
+
+    private static void ReadBack(string dir)
+    {
+        // Change exactly one stored bit through a second view of the staging
+        // handle. The checked output must detect it even with intact RAM input.
+        string path = Combine(dir, "staging.bin");
+        using var output = MoaEngine.VerifiedOutput.Open(path, FileMode.CreateNew, default);
+        var data = new byte[750000];
+        output.Write(data, 0, data.Length);
+        output.Flush(true);
+        using (var map = MemoryMappedFile.CreateFromFile(output, null, 0, MemoryMappedFileAccess.ReadWrite,
+            HandleInheritability.None, true))
+        using (var view = map.CreateViewAccessor())
+        {
+            view.Write(702473, (byte)4);
+            view.Flush();
+        }
+        Expect<InvalidDataException>(() => output.Dispose());
+        Require(File.ReadAllBytes(path)[702473] == 4, "Write fault was not injected");
+    }
+
+    private static void StreamedTurbo(string dir)
+    {
+        string input = Combine(dir, "large.bin");
+        byte[] chunk = new byte[1 << 20];
+        new Random(72).NextBytes(chunk);
+        using (var file = File.Create(input))
+        {
+            for (int i = 0; i < 34; i++)
+            {
+                file.Write(chunk, 0, chunk.Length / 2);
+                file.Write(new byte[chunk.Length / 2], 0, chunk.Length / 2);
+            }
+        }
+        string path = Archives.Pack(new[] { input }, Combine(dir, "stream.7z"), PackLevel.Turbo, null, null, default);
+        Require(Archives.Open(path, null, default).UsesMoaEngine, "Wrong streaming reader");
+        var result = Archives.Extract(path, Combine(dir, "out"), null, true, null, null, default);
+        using var sha = System.Security.Cryptography.SHA256.Create();
+        using var before = File.OpenRead(input);
+        using var after = File.OpenRead(result);
+        Require(sha.ComputeHash(before).SequenceEqual(sha.ComputeHash(after)), "Streamed payload changed");
+    }
+
+    private static void DuplicateBlocks(string dir)
+    {
+        var block = new byte[1 << 20];
+        new Random(456).NextBytes(block);
+        var inputs = new[] { Combine(dir, "original.bin"), Combine(dir, "copy.bin") };
+        foreach (var input in inputs) File.WriteAllBytes(input, block);
+        var path = Archives.Pack(inputs, Combine(dir, "duplicates.moa"), PackLevel.Maximum, null, null, default);
+        var info = Archives.Open(path, null, default);
+        Require(info.UsesMoaEngine && info.UnpackedSize == block.Length * 2 &&
+            info.PackedSize < block.Length + 4096, "Identical random blocks were stored twice");
+        Archives.Test(path, null, null, default);
+        int copy = info.Entries.Single(e => e.Name == "copy.bin").Index;
+        var selected = Archives.Extract(path, Combine(dir, "out"), new[] { copy }, true, null, null, default);
+        Require(GetFileName(selected) == "copy.bin" && File.ReadAllBytes(selected).SequenceEqual(block),
+            "A reused block must be readable without extracting the original file");
+    }
+
+    private static void EngineDamage(string dir, string ext, PackLevel level)
+    {
+        var source = Write(dir, "file.bin");
+        var path = Archives.Pack(new[] { source }, Combine(dir, "broken" + ext), level, null, null, default);
+        var output = Directory.CreateDirectory(Combine(dir, "out")).FullName;
+        var data = File.ReadAllBytes(path);
+        // The payload follows the 8-byte MOA magic or 32-byte 7z start header.
+        int start = ext == ".moa" ? 8 : 32;
+        data[start] ^= 0x33;
+        File.WriteAllBytes(path, data);
+        Require(Archives.Open(path, null, default).UsesMoaEngine, "A payload error should not corrupt the index");
+        Expect<InvalidDataException>(() => Archives.Test(path, null, null, default));
+        Expect<InvalidDataException>(() => Archives.Preview(path, 0, null, 1024, default));
+        Expect<InvalidDataException>(() => Archives.Extract(path, output, null, true, null, null, default));
+        Empty(output);
+        data[start] ^= 0x33;
+        // Damage the last index byte, leaving the MOA footer intact.
+        data[data.Length - (ext == ".moa" ? 17 : 1)] ^= 1;
+        File.WriteAllBytes(path, data);
+        Expect<InvalidDataException>(() => Archives.Open(path, null, default));
+        Expect<InvalidDataException>(() => Archives.Extract(path, output, null, true, null, null, default));
+        Empty(output);
     }
 
     private static void Smart(string dir, string ext)
@@ -206,7 +358,7 @@ internal static class Program
         Empty(output);
     }
 
-    private static void WriteVolumes(string dir, string extension)
+    private static void WriteVolumes(string dir, string extension, PackLevel level = PackLevel.Store)
     {
         const int chunk = 1024 * 1024;
         var payload = new byte[chunk * 5 / 2];
@@ -215,7 +367,7 @@ internal static class Program
         File.WriteAllBytes(input, payload);
         string volumes = Directory.CreateDirectory(Combine(dir, "volumes")).FullName;
         string path = Combine(volumes, "나눔" + extension);
-        string Pack() => Archives.Pack(new[] { input }, path, PackLevel.Store, null, null, default, chunk);
+        string Pack() => Archives.Pack(new[] { input }, path, level, null, null, default, chunk);
 
         foreach (string number in new[] { ".001", ".002", ".009" })
         {
@@ -227,6 +379,15 @@ internal static class Program
             File.Delete(existing);
         }
 
+        bool independent = extension == ".moa" || level == PackLevel.Turbo;
+        if (independent)
+        {
+            using var stop = new CancellationTokenSource();
+            Expect<OperationCanceledException>(() => Archives.Pack(new[] { input }, path, level, null,
+                new CancelAfterStart(stop), stop.Token, chunk));
+            Empty(volumes);
+        }
+
         string first = Pack();
         Require(first == path + ".001" && Directory.GetFileSystemEntries(volumes).Length == 3,
             "Wrong volume count or first part");
@@ -235,7 +396,17 @@ internal static class Program
         long last = new FileInfo(path + ".003").Length;
         Require(last > chunk / 2 && last <= chunk, "Incorrect last volume size");
         Archives.Test(first, null, null, default);
-        string result = Archives.Extract(first, Combine(dir, "out"), null, true, null, null, default);
+        var output = Directory.CreateDirectory(Combine(dir, "out")).FullName;
+        if (independent)
+        {
+            var info = Archives.Open(first, null, default);
+            Require(info.UsesMoaEngine && info.PackedSize == 2 * chunk + last, "Wrong split reader or byte count");
+            using var stop = new CancellationTokenSource();
+            Expect<OperationCanceledException>(() => Archives.Extract(first, output, null, true, null,
+                new CancelAfterStart(stop), stop.Token));
+            Empty(output);
+        }
+        string result = Archives.Extract(first, output, null, true, null, null, default);
         Require(File.ReadAllBytes(result).SequenceEqual(payload), "Reassembled contents differ");
     }
 

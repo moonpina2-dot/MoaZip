@@ -6,6 +6,8 @@ using System.Linq;
 using System.Runtime.InteropServices;
 using System.Threading;
 using Microsoft.Win32.SafeHandles;
+using MoaEngine;
+using PackEntry = MoaEngine.SourceItem;
 
 namespace MoaZip.Core;
 
@@ -23,8 +25,8 @@ public static partial class Archives
         if (inputs.Count == 0) throw new IOException("압축할 파일이나 폴더를 추가해 주세요.");
         string result = Path.GetFullPath(destination);
         string extension = Path.GetExtension(result).ToLowerInvariant();
-        if (extension != ".zip" && extension != ".7z")
-            throw new IOException("저장할 파일 형식을 ZIP 또는 7Z로 선택해 주세요.");
+        if (extension is not (".zip" or ".7z" or ".moa"))
+            throw new IOException("저장할 파일 형식을 ZIP, 7Z 또는 MOA로 선택해 주세요.");
         if (Path.GetFileName(result).IndexOfAny(Path.GetInvalidFileNameChars()) >= 0)
             throw new IOException("저장할 파일 이름에 사용할 수 없는 문자가 있습니다.");
         string target = Native.ExtendedPath(result);
@@ -33,6 +35,10 @@ public static partial class Archives
 
         bool zip = extension == ".zip";
         if (string.IsNullOrEmpty(password)) password = null;
+        if (zip && level == PackLevel.Turbo)
+            throw new IOException("초고속 압축은 7Z와 MOA에서 사용할 수 있습니다.");
+        if (password != null && (extension == ".moa" || level == PackLevel.Turbo))
+            throw new IOException("암호를 사용하려면 ZIP이나 7Z 표준·최대 압축을 선택해 주세요.");
         if (zip && password != null && (password.Length > 511 || password.Any(c => c < ' ' || c > '~')))
             throw new IOException("ZIP 암호에는 영문, 숫자, 일반 기호, 공백을 511자까지 쓸 수 있습니다. 한글 암호는 7Z를 선택해 주세요.");
 
@@ -45,13 +51,31 @@ public static partial class Archives
         Directory.CreateDirectory(folder);
         void Write(Stream output)
         {
+            void Report(int percent, string name) => progress?.Report(new JobProgress(percent, name));
+            if (extension == ".moa")
+            {
+                int strength = level switch
+                {
+                    PackLevel.Store => 0, PackLevel.Turbo => 1, PackLevel.Fast => 3,
+                    PackLevel.Normal => 7, PackLevel.Maximum => 19,
+                    _ => throw new ArgumentOutOfRangeException(nameof(level))
+                };
+                MoaWriter.Write(output, entries, strength, Report, token);
+                return;
+            }
+            if (level == PackLevel.Turbo)
+            {
+                SevenZipWriter.Write(output, entries, Report, token);
+                return;
+            }
             using var job = new PackJob(output, entries, password, progress, token);
             job.WriteArchive(zip, level);
         }
 
+        bool verify = extension == ".moa" || level == PackLevel.Turbo;
         if (volumeBytes > 0)
         {
-            using var volumes = new PackVolumes(target, volumeBytes, token);
+            using var volumes = new PackVolumes(target, volumeBytes, token, verify);
             Write(volumes);
             volumes.Publish();
             result += ".001";
@@ -62,7 +86,8 @@ public static partial class Archives
             bool created = false;
             try
             {
-                using (var output = new FileStream(temp, FileMode.CreateNew, FileAccess.Write, FileShare.None, 65536))
+                using (var output = verify ? VerifiedOutput.Open(temp, FileMode.CreateNew, token)
+                    : new FileStream(temp, FileMode.CreateNew, FileAccess.Write, FileShare.None, 65536))
                 {
                     created = true;
                     File.SetAttributes(temp, FileAttributes.Hidden);
@@ -127,15 +152,6 @@ public static partial class Archives
                 Collect(child, Path.Combine(item.Name, child.Name));
         }
         return entries;
-    }
-
-    private sealed class PackEntry
-    {
-        public string Path = "", Name = "";
-        public FileAttributes Attributes;
-        public DateTime Modified;
-        public long Size;
-        public bool IsDirectory => (Attributes & FileAttributes.Directory) != 0;
     }
 
     [ComVisible(true), ClassInterface(ClassInterfaceType.None)]

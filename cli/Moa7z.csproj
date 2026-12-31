@@ -1,0 +1,21 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net48</TargetFramework>
+    <LangVersion>latest</LangVersion>
+    <Nullable>enable</Nullable>
+    <PlatformTarget>x64</PlatformTarget>
+    <ApplicationIcon>../src/Assets/MoaZip.ico</ApplicationIcon>
+    <Product>모아집</Product>
+    <Version>1.1.0</Version>
+    <DebugType Condition="'$(Configuration)' != 'Release'">embedded</DebugType>
+    <DebugType Condition="'$(Configuration)' == 'Release'">none</DebugType>
+    <RestorePackagesWithLockFile>true</RestorePackagesWithLockFile>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../engine/MoaEngine.csproj" />
+    <Compile Include="../src/Core/*.cs" Link="Core/%(Filename)%(Extension)" />
+    <None Include="../vendor/7zip/7z.dll" Link="7z.dll" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="../vendor/7zip/License.txt" Link="7-Zip-License.txt" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+</Project>

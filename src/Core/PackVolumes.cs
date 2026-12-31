@@ -14,15 +14,17 @@ internal sealed class PackVolumes : Stream
     private readonly string staging;
     private readonly long capacity;
     private readonly CancellationToken token;
+    private readonly bool verify;
     private FileStream? current;
     private long currentIndex;
     private long length, position, parts;
 
-    internal PackVolumes(string target, long capacity, CancellationToken token)
+    internal PackVolumes(string target, long capacity, CancellationToken token, bool verify)
     {
         this.target = target;
         this.capacity = capacity;
         this.token = token;
+        this.verify = verify;
         staging = Path.Combine(Path.GetDirectoryName(target)!, $".moazip-{Guid.NewGuid():N}.tmp");
         CheckNames();
     }
@@ -52,8 +54,9 @@ internal sealed class PackVolumes : Stream
         ClosePart();
         string path = Part(staging, index);
         bool create = index == parts;
-        current = new FileStream(path, create ? FileMode.CreateNew : FileMode.Open,
-            FileAccess.Write, FileShare.None, 65536);
+        var mode = create ? FileMode.CreateNew : FileMode.Open;
+        current = verify ? MoaEngine.VerifiedOutput.Open(path, mode, token)
+            : new FileStream(path, mode, FileAccess.Write, FileShare.None, 65536);
         currentIndex = index;
         if (create)
         {

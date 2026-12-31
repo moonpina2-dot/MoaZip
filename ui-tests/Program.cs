@@ -87,6 +87,7 @@ internal static class Program
     private static async Task Run(string root)
     {
         await View("home");
+        await AssociationTests.Run(window, root, snapshots);
         window.Width = window.MinWidth;
         window.Height = window.MinHeight;
         await View("small");
@@ -141,7 +142,21 @@ internal static class Program
         Check(Element<ListBox>("LogList").Items.Count == 2, "Session history");
         Click("PackTab");
         await WaitForJob();
-        Element<ComboBox>("Format").SelectedIndex = 1;
+        var format = Element<ComboBox>("Format");
+        var level = Element<ComboBox>("Level");
+        var encrypt = Element<CheckBox>("Encrypt");
+        format.SelectedIndex = 1;
+        Check(level.Text == "초고속" && encrypt.IsEnabled, "7Z defaults to Turbo");
+        encrypt.IsChecked = true;
+        Check(level.Text == "표준" && !Element<ComboBoxItem>("TurboOption").IsEnabled &&
+            !Element<ComboBoxItem>("MoaOption").IsEnabled, "Encryption keeps compatible choices");
+        encrypt.IsChecked = false;
+        format.SelectedIndex = 2;
+        Check(!encrypt.IsEnabled && level.Text == "초고속" &&
+            Element<TextBox>("Destination").Text.EndsWith(".moa"), "MOA destination and options");
+        format.SelectedIndex = 0;
+        Check(encrypt.IsEnabled && level.Text == "표준", "ZIP restores standard compression");
+        format.SelectedIndex = 1;
         Element<ComboBox>("Volumes").SelectedIndex = 1;
         Check(files.Items.Count == 2, "No stale search on switching views");
         var split = Path.ChangeExtension(archive, ".7z") + ".001";
@@ -152,6 +167,23 @@ internal static class Program
         await Send("--test", archive, split);
         Check(Element<ListBox>("LogList").Items.Count == 5, "Batch test history");
         Check(Element<TextBlock>("Status").Text.Contains("2개 완료"), "Batch integrity");
+        Click("PackTab");
+        await WaitForJob();
+        format.SelectedIndex = 2;
+        level.SelectedIndex = 3;
+        Element<ComboBox>("Volumes").SelectedIndex = 0;
+        string moa = Path.ChangeExtension(archive, ".moa");
+        Element<TextBox>("Destination").Text = moa;
+        Click("StartButton");
+        await WaitForJob();
+        Check(File.Exists(moa), "MOA maximum compression from WPF");
+        Click("ResultButton");
+        await WaitForJob();
+        Check(files.Items.Count == 5 && Element<TextBlock>("Summary").Text.StartsWith("MOA"), "MOA browse");
+        Element<TextBox>("Query").Text = "일정";
+        await Task.Delay(260);
+        files.SelectedIndex = 0;
+        await CheckPreview(false);
     }
 
     [STAThread]
