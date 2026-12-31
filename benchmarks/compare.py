@@ -90,15 +90,15 @@ def execute(work, command):
     return round(elapsed_ms, 3)
 
 
-def measure(work, expected, variant, seven):
+def measure(work, expected, variant, seven, run=execute):
     label, executable, switches, extension = variant
     archive = work / ("result." + extension)
     extracted = work / "verify"
-    create = execute(work, [executable, "a", *switches, archive.name, "corpus"])
+    create = run(work, [executable, "a", *switches, archive.name, "corpus"])
     size = archive.stat().st_size
     if size <= 0:
         raise RuntimeError(f"{label} created an empty archive")
-    extract = execute(work, [executable, "x", archive.name, "-o" + extracted.name])
+    extract = run(work, [executable, "x", archive.name, "-o" + extracted.name])
     actual = manifest(extracted)
     # MoaZip adds a directory named after the archive inside the output path.
     prefix = archive.stem + "/"

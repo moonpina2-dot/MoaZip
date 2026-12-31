@@ -7,5 +7,8 @@
     <PlatformTarget>x64</PlatformTarget>
     <LangVersion>latest</LangVersion>
   </PropertyGroup>
-  <ItemGroup><ProjectReference Include="../src/MoaZip.csproj"/></ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="../src/MoaZip.csproj"/>
+    <Compile Include="../tests/HostedApp.cs" Link="HostedApp.cs"/>
+  </ItemGroup>
 </Project>

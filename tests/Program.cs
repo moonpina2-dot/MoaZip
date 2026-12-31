@@ -47,6 +47,9 @@ internal static class Program
         foreach (PackLevel level in Enum.GetValues(typeof(PackLevel)))
             Run("MOA mixed data and selection " + level, dir => EngineRoundTrip(dir, ".moa", level));
         Run("7z Turbo mixed data and selection", dir => EngineRoundTrip(dir, ".7z", PackLevel.Turbo));
+        Run("maximum 7z groups, empty members and selection", MaximumGroups);
+        Run("legacy solid LZMA and selective preview", SolidSelection);
+        Run("legacy MOA shared blocks and selected slices", SharedBlocks);
         foreach (var ext in new[] { ".moa", ".7z" })
         {
             var level = ext == ".moa" ? PackLevel.Fast : PackLevel.Turbo;
@@ -168,6 +171,90 @@ internal static class Program
         var preview = Archives.Preview(path, item.Index, secret, 1024, default);
         Require(preview.SequenceEqual(Payload), "Failed to preview encrypted file");
         CheckFile(Archives.Extract(path, output, null, true, secret, null, default));
+    }
+
+    private static void SharedBlocks(string dir)
+    {
+        string path = Combine(dir, "기존.moa");
+        string[] names = Enumerable.Range(0, 9).Select(i => Combine(dir, $"file{i}.bin")).ToArray();
+        var random = new Random(2026);
+        foreach (string name in names)
+        {
+            byte[] data = new byte[730173];
+            random.NextBytes(data);
+            File.WriteAllBytes(name, data);
+        }
+        string first = Archives.Pack(names, path, PackLevel.Fast, null, null, default, 16 << 20);
+        File.Move(first, path);
+        var info = Archives.Open(path, null, default);
+        Require(info.Entries.Count == names.Length && info.Entries.All(e => e.PackedSize > 0),
+            "Missing shared-block metadata");
+        Archives.Test(path, null, null, default);
+        int[] selected = { 2, 5, 7 };
+        string result = Archives.Extract(path, Combine(dir, "out"), selected, false, null, null, default);
+        Require(Directory.GetFiles(result).Length == selected.Length, "Unwanted files from a shared block");
+        foreach (int index in selected)
+        {
+            var entry = info.Entries[index];
+            var data = File.ReadAllBytes(Combine(dir, entry.Name));
+            Require(Archives.Preview(path, index, null, data.Length, default).SequenceEqual(data),
+                "Preview crossed a file boundary");
+            Require(File.ReadAllBytes(Combine(result, entry.Name)).SequenceEqual(data), "Shared block changed");
+        }
+    }
+
+    private static void MaximumGroups(string dir)
+    {
+        var source = Directory.CreateDirectory(Combine(dir, "정리 📚")).FullName;
+        Directory.CreateDirectory(Combine(source, "빈 폴더"));
+        File.WriteAllBytes(Combine(source, "비어 있음.txt"), Array.Empty<byte>());
+        var bytes = Enumerable.Repeat((byte)0x61, (200 << 10) + 17).ToArray();
+        for (int i = 0; i < 5; ++i)
+        {
+            bytes[0] = bytes[bytes.Length - 1] = (byte)i;
+            File.WriteAllBytes(Combine(source, i + ".bin"), bytes);
+        }
+        var path = Archives.Pack(new[] { source }, Combine(dir, "groups.7z"), PackLevel.Maximum, null, null, default);
+        var info = Archives.Open(path, null, default);
+        Require(info.UnpackedSize == 5L * bytes.Length && info.PackedSize < bytes.Length, "Incorrect solid archive sizes");
+        Archives.Test(path, null, null, default);
+        var first = info.Entries.Single(e => e.Name == "1.bin");
+        var last = info.Entries.Single(e => e.Name == "4.bin");
+        Require(Archives.Preview(path, last.Index, null, bytes.Length, default).SequenceEqual(bytes), "Wrong preview of last group");
+        var output = Combine(dir, "out");
+        var selected = Archives.Extract(path, output, new[] { last.Index, first.Index }, true, null, null, default);
+        Require(Directory.GetFiles(selected).Length == 2, "Unselected group members were restored");
+        foreach (var name in new[] { "1.bin", "4.bin" })
+            Require(File.ReadAllBytes(Combine(source, name)).SequenceEqual(File.ReadAllBytes(Combine(selected, name))),
+                "Incorrect member in a selected group");
+        var all = Archives.Extract(path, output, null, true, null, null, default);
+        Require(Directory.Exists(Combine(all, "빈 폴더")) && new FileInfo(Combine(all, "비어 있음.txt")).Length == 0,
+            "Lost empty members when restoring all groups");
+    }
+
+    private static void SolidSelection(string dir)
+    {
+        // The split writer still produces solid LZMA. Put its single volume
+        // back under its original name for cross-reader interoperability.
+        var path = Combine(dir, "solid.7z");
+        string report = Combine(dir, "보고서.txt");
+        File.WriteAllBytes(report, Enumerable.Repeat((byte)42, (2 << 20) + 11).ToArray());
+        string[] paths = { Write(dir, "a.txt"), report, Write(dir, "last.txt") };
+        var first = Archives.Pack(paths, path, PackLevel.Fast, null, null, default, 8 << 20);
+        File.Move(first, path);
+        var info = Archives.Open(path, null, default);
+        Require(info.Entries.Count == 3, "Lost a solid member");
+        var last = info.Entries.Single(e => e.Name == "last.txt");
+        var start = info.Entries.Single(e => e.Name == "a.txt");
+        var output = Combine(dir, "out");
+        Expect<InvalidOperationException>(() => Archives.Extract(path, output, Array.Empty<int>(), true, null, null, default));
+        Require(Archives.Preview(path, last.Index, null, Payload.Length, default).SequenceEqual(Payload),
+            "Solid preview used an incorrect offset");
+        var selected = Archives.Extract(path, output, new[] { last.Index, start.Index, last.Index },
+            true, null, null, default);
+        Require(Directory.GetFiles(selected).Length == 2, "Unexpected unselected output");
+        CheckFile(Combine(selected, "a.txt"));
+        CheckFile(Combine(selected, "last.txt"));
     }
 
     private static void EngineRoundTrip(string dir, string ext, PackLevel level)

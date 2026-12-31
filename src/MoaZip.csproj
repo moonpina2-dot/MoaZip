@@ -10,7 +10,7 @@
     <AssemblyTitle>모아집</AssemblyTitle>
     <ApplicationIcon>Assets/MoaZip.ico</ApplicationIcon>
     <Product>모아집</Product>
-    <Version>1.2.0</Version>
+    <Version>1.3.0</Version>
     <GenerateSupportedRuntime>false</GenerateSupportedRuntime>
     <StartupObject>MoaZip.Bootstrap</StartupObject>
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
@@ -29,8 +29,10 @@
     <PackageReference Include="SharpZipLib" Version="1.4.2" />
     <PackageReference Include="ZstdSharp.Port" Version="0.8.7" />
   </ItemGroup>
-  <!-- Keep the managed codecs inside MoaZip.exe. No native payload or file extraction. -->
-  <Target Name="BundleManagedCodecs" AfterTargets="ResolveReferences" BeforeTargets="PrepareResources">
+  <!-- A standalone managed build embeds codecs here. The Windows host instead
+       bundles each copied dependency as an individually compressed resource. -->
+  <Target Name="BundleManagedCodecs" AfterTargets="ResolveReferences" BeforeTargets="PrepareResources"
+          Condition="'$(MoaNativeBundle)' != 'true'">
     <ItemGroup>
       <_Codec Include="@(ReferenceCopyLocalPaths)" Condition="'%(ReferenceCopyLocalPaths.Extension)' == '.dll' and '%(ReferenceCopyLocalPaths.NuGetPackageId)' != ''" />
       <EmbeddedResource Include="@(_Codec)">

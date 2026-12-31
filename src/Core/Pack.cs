@@ -41,6 +41,10 @@ public static partial class Archives
         if (zip && password != null && (password.Length > 511 || password.Any(c => c < ' ' || c > '~')))
             throw new IOException("ZIP 암호에는 영문, 숫자, 일반 기호, 공백을 511자까지 쓸 수 있습니다. 한글 암호는 7Z를 선택해 주세요.");
 
+        if (password == null && volumeBytes == 0 &&
+            Accelerated.Try(Accelerated.Operation.Create, result, progress, token, inputs, level) is string packed)
+            return packed;
+
         // Finish collecting names before creating anything inside a source directory.
         progress?.Report(new JobProgress(0, "압축할 항목 확인 중"));
         var entries = PackScan(inputs, progress, token);

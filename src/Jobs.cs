@@ -77,7 +77,7 @@ public partial class MainWindow
             Busy.Visibility = Visibility.Collapsed;
             Surface.IsEnabled = true;
             Bar.IsIndeterminate = false;
-            EmptyHistory.Visibility = VisibleWhen(log.Count == 0);
+            if (page == Page.History) EmptyHistory.Visibility = VisibleWhen(log.Count == 0);
             if (closeAfterCancel) Close();
         }
     }

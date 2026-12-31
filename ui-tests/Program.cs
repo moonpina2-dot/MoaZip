@@ -17,7 +17,17 @@ internal static class Program
 {
     private static MainWindow window;
     private static string snapshots;
-    private static T Element<T>(string name) => (T)window.FindName(name);
+    private static T Element<T>(string name)
+    {
+        if (window.FindName(name) is T element) return element;
+        foreach (string panel in new[] { "Work", "History", "Busy" })
+        {
+            var page = (Grid)window.FindName(panel);
+            if (page.Children.Count != 0 && ((FrameworkElement)page.Children[0]).FindName(name) is T item)
+                return item;
+        }
+        throw new InvalidOperationException("Missing control " + name);
+    }
 
     private static void Check(bool success, string message)
     {
@@ -91,6 +101,9 @@ internal static class Program
         window.Width = window.MinWidth;
         window.Height = window.MinHeight;
         await View("small");
+        Check(Element<Grid>("Work").Children.Count == 0, "Home defers the file list and pack settings");
+        Check(Element<Grid>("History").Children.Count == 0 && Element<Grid>("Busy").Children.Count == 0,
+            "Home defers history and progress UI");
         Click("PackTab");
         await WaitForJob();
         await View("empty");
@@ -197,6 +210,7 @@ internal static class Program
         {
             if (args.Length > 0) snapshots = Directory.CreateDirectory(args[0]).FullName;
             int exitCode = 0;
+            if (Application.ResourceAssembly == null) Application.ResourceAssembly = typeof(App).Assembly;
             var app = new App();
             app.InitializeComponent();
             window = new MainWindow

@@ -10,12 +10,16 @@ public static partial class Archives
 {
     public static ArchiveInfo Open(string path, string? password, CancellationToken token)
     {
+        if (string.IsNullOrEmpty(password) && Accelerated.Open(path, token) is ArchiveInfo info)
+            return info;
         using var session = new ReadSession(path, password, token);
         return session.Info;
     }
 
     public static void Test(string path, string? password, IProgress<JobProgress>? progress, CancellationToken token)
     {
+        if (string.IsNullOrEmpty(password) && Accelerated.Try(Accelerated.Operation.Test, path, progress, token) != null)
+            return;
         using var session = new ReadSession(path, password, token);
         session.Run(null, true, null, progress);
         progress?.Report(new JobProgress(100, Path.GetFileName(path)));
@@ -23,6 +27,8 @@ public static partial class Archives
 
     public static byte[] Preview(string path, int index, string? password, int maxBytes, CancellationToken token)
     {
+        if (string.IsNullOrEmpty(password) && Accelerated.Preview(path, index, maxBytes, token) is byte[] data)
+            return data;
         using var session = new ReadSession(path, password, token);
         var entry = session.Info.Entries[index];
         if (entry.IsDirectory) throw new InvalidDataException("폴더는 미리 볼 수 없습니다.");
@@ -58,10 +64,14 @@ public static partial class Archives
     public static string Extract(string path, string folder, int[]? indexes, bool smart, string? password,
         IProgress<JobProgress>? progress, CancellationToken token, bool unpackTar)
     {
-        using var session = new ReadSession(path, password, token);
-        var info = session.Info;
+        token.ThrowIfCancellationRequested();
         var selected = indexes?.Distinct().OrderBy(i => i).ToArray();
         if (selected?.Length == 0) throw new InvalidOperationException("압축을 풀 항목을 선택하세요.");
+        if (string.IsNullOrEmpty(password) && Accelerated.Try(Accelerated.Operation.Extract, path, progress,
+            token, folder: folder, smart: smart, selection: selected) is string extracted)
+            return extracted;
+        using var session = new ReadSession(path, password, token);
+        var info = session.Info;
         var entries = selected == null ? info.Entries : selected.Select(i => info.Entries[i]).ToArray();
         if (entries.Any(e => e.Encrypted) && string.IsNullOrEmpty(password))
             throw new PasswordRequiredException("암호가 필요한 압축 파일입니다.");

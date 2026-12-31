@@ -23,6 +23,7 @@ internal static class Bootstrap
     private static Assembly? Resolve(object sender, ResolveEventArgs args)
     {
         var name = new AssemblyName(args.Name).Name;
+        if (name == Program.GetName().Name) return Program;
         lock (Loaded)
         {
             if (Loaded.TryGetValue(name, out var assembly)) return assembly;
@@ -35,7 +36,7 @@ internal static class Bootstrap
     private static Assembly? ReadCodec(string name)
     {
         using var stream = Program.GetManifestResourceStream("Codecs." + name + ".dll");
-        if (stream == null) return null;
+        if (stream == null) return Core.Accelerated.LoadCodec(name);
         var data = new byte[checked((int)stream.Length)];
         int offset = 0;
         while (offset < data.Length)
@@ -51,7 +52,7 @@ internal static class Bootstrap
     private static extern bool AttachConsole(uint processId);
 
     [STAThread]
-    private static int Main(string[] args)
+    internal static int Main(string[] args)
     {
         if (args.Length > 0 && args[0].ToLowerInvariant() is "a" or "l" or "x" or "t" or
             "--help" or "--version" or "/?" or "-?" or "-h")
@@ -65,8 +66,25 @@ internal static class Bootstrap
     [MethodImpl(MethodImplOptions.NoInlining)]
     private static int OpenWindow()
     {
+        if (System.Windows.Application.ResourceAssembly == null) System.Windows.Application.ResourceAssembly = Program;
         var app = new App();
         app.InitializeComponent();
         return app.Run();
+    }
+}
+
+// Entry point for the native single-file build. Native and managed command
+// lines share Environment.GetCommandLineArgs, including quoted Unicode names.
+[ComVisible(true), ClassInterface(ClassInterfaceType.AutoDispatch)]
+public sealed class HostedApp
+{
+    public int Run()
+    {
+        AppContext.SetSwitch("Switch.System.IO.UseLegacyPathHandling", false);
+        AppContext.SetSwitch("Switch.System.IO.BlockLongPaths", false);
+        var args = Environment.GetCommandLineArgs();
+        var arguments = new string[Math.Max(0, args.Length - 1)];
+        if (arguments.Length > 0) Array.Copy(args, 1, arguments, 0, arguments.Length);
+        return Bootstrap.Main(arguments);
     }
 }

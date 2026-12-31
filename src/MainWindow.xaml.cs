@@ -52,11 +52,7 @@ public partial class MainWindow : Window
         var workArea = SystemParameters.WorkArea;
         if (workArea.Height < Height) Height = Math.Max(MinHeight, workArea.Height - 10);
         if (workArea.Width < Width) Width = Math.Max(MinWidth, workArea.Width - 10);
-        LogList.ItemsSource = log;
         searchDelay.Tick += (_, _) => Filter();
-        Format.SelectedIndex = 0;
-        Level.SelectedIndex = (int)PackLevel.Normal;
-        Navigate(Page.Home);
     }
 
     private void Minimize(object sender, RoutedEventArgs e) => WindowState = WindowState.Minimized;
@@ -98,15 +94,18 @@ public partial class MainWindow : Window
         Home.Visibility = VisibleWhen(page == Page.Home);
         History.Visibility = VisibleWhen(page == Page.History);
         Work.Visibility = VisibleWhen(work);
-        EmptyHistory.Visibility = VisibleWhen(log.Count == 0);
+        if (page == Page.History) EmptyHistory.Visibility = VisibleWhen(log.Count == 0);
         Feedback("준비됨");
         Title = browse ? Path.GetFileName(archive!.FilePath) + "  ·  모아집" : "모아집";
         refreshing = true;
         searchDelay.Stop();
-        Query.Clear();
-        Watermark.Visibility = Visibility.Visible;
-        ClearSearch.Visibility = Visibility.Collapsed;
-        Files.ItemsSource = null;
+        if (work || Work.Children.Count != 0)
+        {
+            Query.Clear();
+            Watermark.Visibility = Visibility.Visible;
+            ClearSearch.Visibility = Visibility.Collapsed;
+            Files.ItemsSource = null;
+        }
         if (work)
         {
             ArchiveTools.Visibility = FindBox.Visibility = ViewTools.Visibility = VisibleWhen(browse);
@@ -412,8 +411,8 @@ public partial class MainWindow : Window
             switch (e.Key)
             {
                 case Key.F1: Help(sender, e); break;
-                case Key.Delete when Files.IsKeyboardFocusWithin && page is Page.Pack or Page.Batch: Remove(sender, e); break;
-                case Key.Enter when Files.IsKeyboardFocusWithin && page == Page.Browse && PreviewButton.IsEnabled: Preview(sender, e); break;
+                case Key.Delete when page is Page.Pack or Page.Batch && Files.IsKeyboardFocusWithin: Remove(sender, e); break;
+                case Key.Enter when page == Page.Browse && Files.IsKeyboardFocusWithin && PreviewButton.IsEnabled: Preview(sender, e); break;
                 case Key.Escape when page == Page.Browse && Query.Text.Length != 0: Query.Clear(); break;
                 case Key.Escape when page == Page.Browse && Files.SelectedItems.Count > 0: Files.UnselectAll(); break;
                 default: return;

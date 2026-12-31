@@ -9,6 +9,7 @@ import subprocess
 import tempfile
 from xml.etree import ElementTree
 from zipfile import ZipFile, ZIP_DEFLATED
+from native.build_native import build_native
 
 ROOT = Path(__file__).resolve().parent
 DIST = ROOT / "dist"
@@ -16,12 +17,16 @@ VERSION = ElementTree.parse(ROOT / "src/MoaZip.csproj").findtext(".//Version")
 BINARY = "MoaZip.exe"
 
 
-def build(project):
+def build(project, host_dir=None):
     sdk = shutil.which("dotnet") or ROOT / ".build" / "dotnet" / ("dotnet.exe" if os.name == "nt" else "dotnet")
     if not Path(sdk).is_file():
         raise SystemExit("Install the .NET 10 SDK or put it in .build/dotnet.")
-    subprocess.run([sdk, "build", project, "-c", "Release", "--nologo", "-warnaserror"], cwd=ROOT, check=True)
-    return ROOT / project / "bin" / "Release" / "net48"
+    args = [sdk, "build", project, "-c", "Release", "--nologo", "-warnaserror"]
+    if host_dir:
+        args.extend(["-p:MoaNativeBundle=true", "-p:IntermediateOutputPath=obj/host/Release/net48/",
+                     "--output", host_dir])
+    subprocess.run(args, cwd=ROOT, check=True)
+    return host_dir or ROOT / project / "bin" / "Release" / "net48"
 
 
 @contextmanager
@@ -36,7 +41,7 @@ def windows_folder():
         yield Path(temp)
 
 
-def test(project, executable):
+def test(project, executable, desktop, codecs):
     output = build(project)
     with windows_folder() as temp:
         folder = temp / "run"
@@ -44,18 +49,29 @@ def test(project, executable):
         for filename in [executable, BINARY]:
             shutil.copyfile(output / filename, folder / filename)
         subprocess.run([folder / executable], cwd=folder, check=True, timeout=180)
+        print(f"Testing {project} through the native host", flush=True)
+        shutil.copyfile(desktop, folder / BINARY)
+        hosted = build_native(output / executable, VERSION, "Host-" + executable, codecs)
+        shutil.copyfile(hosted, folder / hosted.name)
+        subprocess.run([folder / hosted.name], cwd=folder, check=True, timeout=180)
 
 
 def test_single(output):
+    from tests.archive_cases import block_cases, descriptor_cases, solid_cases, stored_cases, windowed_case
+
     with windows_folder() as work:
         app = work / "program"
         app.mkdir()
         exe = app / BINARY
         shutil.copyfile(output / BINARY, exe)
 
-        def run(*args):
-            return subprocess.run([exe, *args], cwd=work, check=True, timeout=120,
-                                  stdout=subprocess.PIPE, stdin=subprocess.DEVNULL).stdout
+        def run(*args, expected=0, program=exe):
+            result = subprocess.run([program, *args], cwd=work, timeout=120, stdout=subprocess.PIPE,
+                                    stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL)
+            if result.returncode != expected:
+                raise RuntimeError(f"{program.name} {args} exited with {result.returncode}, expected {expected}\n"
+                                   + result.stdout.decode("utf-8", errors="replace")[-2000:])
+            return result.stdout
 
         if VERSION.encode() not in run("--version"):
             raise SystemExit("Version mismatch")
@@ -75,6 +91,18 @@ def test_single(output):
                 raise SystemExit("Single-file data mismatch for " + tag)
             (work / name).unlink()
             print("PASS  Standalone a/l/t/x - " + tag)
+        compat = work / "managed" / BINARY
+        compat.parent.mkdir()
+        shutil.copyfile(ROOT / "src/bin/Release/net48" / BINARY, compat)
+        descriptor_cases(work, run)
+        solid_cases(work, run)
+
+        def managed(*args):
+            return run(*args, program=compat)
+
+        stored_cases(work, run, managed)
+        windowed_case(work, run, managed)
+        block_cases(work, run, managed)
         if list(app.iterdir()) != [exe]:
             raise SystemExit("Unexpected companion file in application folder")
 
@@ -83,11 +111,20 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--test", action="store_true", help="Run Windows core, UI and CLI tests (Windows or WSL)")
     args = parser.parse_args()
-    output = build("src")
-    if args.test:
-        test("tests", "MoaZip.Tests.exe")
-        test("ui-tests", "MoaZip.UI.exe")
-        test_single(output)
+    cache = ROOT / ".build"
+    cache.mkdir(exist_ok=True)
+    # A fresh output directory prevents stale dependencies from being bundled.
+    with tempfile.TemporaryDirectory(prefix="desktop-", dir=cache) as temp:
+        managed = build("src", Path(temp))
+        desktop = managed / BINARY
+        codecs = sorted(managed.glob("*.dll"))
+        if not codecs:
+            raise SystemExit("The desktop build did not supply the managed codecs.")
+        output = build_native(desktop, VERSION, codecs=codecs).parent
+        if args.test:
+            test("tests", "MoaZip.Tests.exe", desktop, codecs)
+            test("ui-tests", "MoaZip.UI.exe", desktop, codecs)
+            test_single(output)
     DIST.mkdir(exist_ok=True)
     exe = DIST / BINARY
     shutil.copyfile(output / BINARY, exe)

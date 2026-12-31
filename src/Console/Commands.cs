@@ -11,7 +11,7 @@ namespace MoaZip.CommandLine;
 internal static class Commands
 {
     private const string Usage = """
-        모아집 1.2.0   MoaZip.exe
+        모아집 1.3.0   MoaZip.exe
 
           MoaZip.exe a [옵션] 결과.7z 파일이나폴더 ...    새 압축 파일 만들기
           MoaZip.exe x 압축파일 [-o폴더] [-p]           새 폴더에 압축 풀기
@@ -39,7 +39,7 @@ internal static class Commands
             Console.WriteLine(Usage);
             return 0;
         }
-        if (args[0] == "--version") { Console.WriteLine("MoaZip.exe 1.2.0"); return 0; }
+        if (args[0] == "--version") { Console.WriteLine("MoaZip.exe 1.3.0"); return 0; }
 
         using var stop = new CancellationTokenSource();
         void Cancel(object sender, ConsoleCancelEventArgs e) { e.Cancel = true; stop.Cancel(); }
